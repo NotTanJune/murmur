@@ -44,14 +44,18 @@ final class CaptureRouter: @unchecked Sendable {
         onLevel?(value)
     }
 
-    /// Hands the audio to a hold, starting with whatever pre-roll was collected.
+    /// Hands the audio to a hold, starting with whatever pre-roll was collected, in the
+    /// hold's `format`. The pre-roll is in the format the microphone idled in, which differs
+    /// when another engine stands in, and Apple's transcriber ends the process on audio in
+    /// any format but its own.
     func attach(
         _ continuation: AsyncStream<AudioChunk>.Continuation,
+        as format: AVAudioFormat,
         onLevel: @escaping @Sendable (Float) -> Void
     ) {
         lock.lock()
         defer { lock.unlock() }
-        for chunk in preRoll { continuation.yield(chunk) }
+        for chunk in Self.converted(preRoll, to: format) { continuation.yield(chunk) }
         preRoll.removeAll()
         preRollSeconds = 0
         self.continuation = continuation
@@ -66,6 +70,21 @@ final class CaptureRouter: @unchecked Sendable {
         onLevel = nil
         preRoll.removeAll()
         preRollSeconds = 0
+    }
+
+    /// Capture idles in mono Float32 for every engine but Apple's. Audio that can't be
+    /// converted is left out: a hold that starts 0.3 s late is better than a crash.
+    private static func converted(_ chunks: [AudioChunk], to format: AVAudioFormat) -> [AudioChunk] {
+        var converter: PCMConverter?
+        return chunks.compactMap { chunk in
+            let source = chunk.buffer.format
+            if source == format { return chunk }
+            guard source.channelCount == 1, let samples = chunk.buffer.floatChannelData?[0] else { return nil }
+            if converter == nil { converter = PCMConverter(sourceRate: source.sampleRate, target: format) }
+            return converter?
+                .convert(Array(UnsafeBufferPointer(start: samples, count: Int(chunk.buffer.frameLength))))
+                .map { AudioChunk(buffer: $0) }
+        }
     }
 
     private static func duration(of chunk: AudioChunk) -> Double {

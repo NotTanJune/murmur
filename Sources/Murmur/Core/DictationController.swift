@@ -569,10 +569,17 @@ final class DictationController {
             bufferingPolicy: .bufferingOldest(2_048)
         )
         let openedAt = Date()
-        // Attach first: with the microphone already open this is the whole job, and the
-        // hold starts with the pre-roll from just before the press.
+        // A microphone open in another engine's format closes before the attach, so none of
+        // its buffers reach this hold after the pre-roll, which the router converts.
+        let wasOpen = captureKey == key
+        if !wasOpen, captureKey != nil {
+            capture.stop()
+            captureKey = nil
+        }
+        // With the microphone already open the attach is the whole job, and the hold starts
+        // with the pre-roll from just before the press.
         voiceTrace.reset()
-        router.attach(audioContinuation) { [weak self] rms in
+        router.attach(audioContinuation, as: format) { [weak self] rms in
             // The time is taken here, where the audio is, and not after the hop to the main actor.
             let heardAt = VoiceTraceSource.now
             Task { @MainActor in
@@ -581,10 +588,7 @@ final class DictationController {
                 self.voiceTrace.ingest(rms: rms, at: heardAt)
             }
         }
-        let wasOpen = captureKey == key
         if !wasOpen {
-            if captureKey != nil { capture.stop() }
-            captureKey = nil
             do {
                 try startCapture(format: format)
             } catch {
