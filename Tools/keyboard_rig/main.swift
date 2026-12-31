@@ -90,6 +90,10 @@ func sleep(_ s: Double) async { try? await Task.sleep(for: .seconds(max(s, 0))) 
     var touch = 0
     /// The time between two points of a swipe, and after it.
     var step = 0.012, gap = 0.25
+    /// What happens when a swipe is half way.
+    var midway: (() -> Void)?
+    /// How long each lift of a swipe held the main thread, in ms.
+    var lifts: [Double] = []
     init() {
         let host = host
         typing = TypingController(proxy: { host })
@@ -138,9 +142,18 @@ func sleep(_ s: Double) async { try? await Task.sleep(for: .seconds(max(s, 0))) 
         guard frames.first(where: { $0.hitRect.contains(path[0]) })?.kind.characterValue != nil else { return false }
         touch += 1; let id = touch
         typing.handle(.began(id: id, point: path[0], time: uptime))
-        for p in path.dropFirst() { await sleep(step); typing.handle(.moved(id: id, point: p, time: uptime)) }
+        for (i, p) in path.enumerated().dropFirst() {
+            if i == path.count / 2 { midway?() }
+            await sleep(step); typing.handle(.moved(id: id, point: p, time: uptime))
+        }
+        // A finger is lifted a frame or more after its last move.
+        await sleep(step)
         let before = host.text, shown = typing.swipePreview
+        // AHEAD=off: as if nothing had been read while the finger moved.
+        if env["AHEAD"] == "off" { typing.swipeMemo = SwipeMemo() }
+        let lifted = ContinuousClock.now
         typing.handle(.ended(id: id, point: path.last!, time: uptime))
+        lifts.append(Stalls.ms(lifted))
         let got = typing.swipeOffer?.word ?? ""
         if verbose { print("LIFT \(word) shown \(shown ?? "-") typed \(got.isEmpty ? "-" : got) others \((typing.swipeOffer?.alternatives ?? []).joined(separator: ",")) behind \(behind(shown))") }
         if verbose, host.text == before || host.text.count - before.count < 2 {
@@ -252,6 +265,7 @@ func align(_ slots: [Slot], _ got: [String]) -> [String] {
     for (k, e) in tally.sorted(by: { $0.key < $1.key }) {
         print("RESULT \(k): \(e.n) words, right \(e.ok) (\(String(format: "%.1f", 100 * Double(e.ok) / Double(e.n)))%), left as typed \(e.left), other \(e.n - e.ok - e.left)")
     }
+    if !t.lifts.isEmpty { print(Stalls.line("swipe lift", t.lifts)) }
     defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root)
     exit(0)
 }

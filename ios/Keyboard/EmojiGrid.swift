@@ -18,6 +18,8 @@ struct EmojiGrid: UIViewRepresentable {
     let categories: [EmojiCatalog.Category]
     let rows: Int
     let columns: Int
+    /// A fixed column width, with Apple's inset and section gaps; nil divides the width by `columns`.
+    var pitch: CGFloat?
     let controller: EmojiGridController
     /// The section at the leading edge changed. Called on a change only, never per frame.
     let onSection: (Int) -> Void
@@ -43,7 +45,7 @@ struct EmojiGrid: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UICollectionView {
         let coordinator = context.coordinator
-        coordinator.layout.configure(counts: categories.map(\.emoji.count), rows: rows, columns: columns)
+        coordinator.layout.configure(counts: Self.counts(categories, rows: rows), rows: rows, columns: columns, pitch: pitch)
         let view = EmojiCollectionView(frame: .zero, collectionViewLayout: coordinator.layout)
         view.onResize = { [weak coordinator, weak view] in
             if let coordinator, let view { coordinator.pinToPublishedSection(in: view) }
@@ -78,6 +80,15 @@ struct EmojiGrid: UIViewRepresentable {
         coordinator.parent = self
         coordinator.applyContent(token: reloadToken, in: view)
         coordinator.applyShape(rows: rows, columns: columns, in: view)
+    }
+
+    /// How many emoji of each category the grid shows: all of them, and of Frequently Used only full columns.
+    /// A half-empty column in front of the first category read as a hole (owner, 2026-12-31).
+    static func counts(_ categories: [EmojiCatalog.Category], rows: Int) -> [Int] {
+        categories.map { category in
+            let count = category.emoji.count
+            return category.id == "recents" && count > rows ? count - count % max(rows, 1) : count
+        }
     }
 
     /// Fills the space it is given. A collection view has no intrinsic size.
@@ -126,7 +137,9 @@ struct EmojiGrid: UIViewRepresentable {
         func applyContent(token: Int, in view: UICollectionView) {
             guard token != loadedToken else { return }
             loadedToken = token
-            layout.configure(counts: categories.map(\.emoji.count), rows: layout.rows, columns: layout.columns)
+            layout.configure(
+                counts: EmojiGrid.counts(categories, rows: layout.rows), rows: layout.rows, columns: layout.columns,
+                pitch: parent.pitch)
             toneCache.removeAll()
             lockedSection = nil
             published = 0
@@ -138,11 +151,14 @@ struct EmojiGrid: UIViewRepresentable {
         // MARK: Shape
 
         func applyShape(rows: Int, columns: Int, in view: UICollectionView) {
-            guard layout.rows != rows || layout.columns != columns else { return }
+            guard layout.rows != rows || layout.columns != columns || layout.pitch != parent.pitch else { return }
             let section = published
             // Re-laying out can move the offset; that is not the finger, so it reports nothing.
             lockedSection = section
-            layout.configure(counts: categories.map(\.emoji.count), rows: rows, columns: columns)
+            layout.configure(
+                counts: EmojiGrid.counts(categories, rows: rows), rows: rows, columns: columns, pitch: parent.pitch)
+            // Frequently Used can show another number of emoji at another number of rows.
+            view.reloadData()
             view.layoutIfNeeded()
             // The columns changed, so the old offset points somewhere else; return to the section.
             scroll(toSection: section, animated: false)
@@ -202,7 +218,7 @@ struct EmojiGrid: UIViewRepresentable {
         func numberOfSections(in collectionView: UICollectionView) -> Int { categories.count }
 
         func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-            categories[section].emoji.count
+            layout.counts[section]
         }
 
         func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
@@ -389,17 +405,20 @@ private final class EmojiCell: UICollectionViewCell {
 
 /// Column-major rows: item `n` of a section sits in column `n / rows` from the section's first
 /// column, row `n % rows`, and a section's last column may be short. Each section starts on a
-/// whole column, so the leading edge names its section. A cell is the view's width over
-/// `columns` and its height over `rows`, so the grid always fills the space it is given.
+/// whole column, so the leading edge names its section. A cell is `pitch` wide, with an inset before
+/// the first column and a gap between sections, or the view's width over `columns` without either;
+/// its height is the view's over `rows`.
 final class EmojiGridLayout: UICollectionViewLayout {
     private(set) var rows = 1
     private(set) var columns = 1
-    private var counts: [Int] = []
+    private(set) var pitch: CGFloat?
+    private(set) var counts: [Int] = []
     private var startColumns: [Int] = []
     private var totalColumns = 0
 
-    func configure(counts: [Int], rows: Int, columns: Int) {
+    func configure(counts: [Int], rows: Int, columns: Int, pitch: CGFloat?) {
         self.counts = counts
+        self.pitch = pitch
         self.rows = max(rows, 1)
         self.columns = max(columns, 1)
         var start = 0
@@ -412,7 +431,14 @@ final class EmojiGridLayout: UICollectionViewLayout {
     }
 
     private var viewSize: CGSize { collectionView?.bounds.size ?? .zero }
-    private var cellWidth: CGFloat { viewSize.width / CGFloat(columns) }
+    private var cellWidth: CGFloat { pitch ?? viewSize.width / CGFloat(columns) }
+    private var inset: CGFloat { pitch == nil ? 0 : DS.Keyboard.emojiLeadingInset }
+    private var gap: CGFloat { pitch == nil ? 0 : DS.Keyboard.emojiSectionGap }
+
+    /// The leading edge of a section's column.
+    private func x(ofColumn column: Int, section: Int) -> CGFloat {
+        inset + CGFloat(column) * cellWidth + CGFloat(section) * gap
+    }
     private var cellHeight: CGFloat { viewSize.height / CGFloat(rows) }
 
     /// The section whose columns hold the one at `offset` (rounded to the nearest column, so the
@@ -420,20 +446,20 @@ final class EmojiGridLayout: UICollectionViewLayout {
     func section(atOffsetX offset: CGFloat) -> Int {
         let width = cellWidth
         guard width > 0 else { return 0 }
-        let column = Int((offset / width).rounded())
-        return startColumns.lastIndex { $0 <= column } ?? 0
+        return startColumns.indices.last { x(ofColumn: startColumns[$0], section: $0) - inset <= offset + width / 2 } ?? 0
     }
 
     /// Where the grid scrolls to for a section: its first column at the leading edge, or as far
     /// as the content goes for the last sections.
     func offsetX(ofSection section: Int) -> CGFloat {
         guard startColumns.indices.contains(section) else { return 0 }
-        let wanted = CGFloat(startColumns[section]) * cellWidth
+        let wanted = x(ofColumn: startColumns[section], section: section) - inset
         return min(wanted, max(collectionViewContentSize.width - viewSize.width, 0))
     }
 
     override var collectionViewContentSize: CGSize {
-        CGSize(width: CGFloat(totalColumns) * cellWidth, height: viewSize.height)
+        CGSize(
+            width: x(ofColumn: totalColumns, section: max(startColumns.count - 1, 0)) + inset, height: viewSize.height)
     }
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
@@ -446,7 +472,7 @@ final class EmojiGridLayout: UICollectionViewLayout {
         let column = startColumns[indexPath.section] + indexPath.item / rows
         let row = indexPath.item % rows
         attributes.frame = CGRect(
-            x: CGFloat(column) * cellWidth, y: CGFloat(row) * cellHeight,
+            x: x(ofColumn: column, section: indexPath.section), y: CGFloat(row) * cellHeight,
             width: cellWidth, height: cellHeight
         )
         return attributes
@@ -455,8 +481,10 @@ final class EmojiGridLayout: UICollectionViewLayout {
     override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
         let width = cellWidth
         guard width > 0, totalColumns > 0 else { return [] }
-        let first = max(Int((rect.minX / width).rounded(.down)), 0)
-        let last = min(Int((rect.maxX / width).rounded(.down)), totalColumns - 1)
+        // The gaps before a column only push it right, so the first one counts them all and the last none.
+        let gaps = inset + CGFloat(max(startColumns.count - 1, 0)) * gap
+        let first = max(Int(((rect.minX - gaps) / width).rounded(.down)), 0)
+        let last = min(Int(((rect.maxX - inset) / width).rounded(.down)), totalColumns - 1)
         guard first <= last else { return [] }
         var result: [UICollectionViewLayoutAttributes] = []
         result.reserveCapacity((last - first + 1) * rows)
@@ -466,7 +494,8 @@ final class EmojiGridLayout: UICollectionViewLayout {
             for row in 0..<rows {
                 let item = (column - startColumns[section]) * rows + row
                 guard item < counts[section],
-                      let attributes = layoutAttributesForItem(at: IndexPath(item: item, section: section)) else { continue }
+                      let attributes = layoutAttributesForItem(at: IndexPath(item: item, section: section)),
+                      attributes.frame.intersects(rect) else { continue }
                 result.append(attributes)
             }
         }

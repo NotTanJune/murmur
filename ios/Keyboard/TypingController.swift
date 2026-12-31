@@ -210,6 +210,11 @@ final class TypingController {
     /// Which swipe the live decode belongs to; a decode waiting for one that is over does nothing.
     @ObservationIgnored private var swipeLiveID = 0
     @ObservationIgnored private var lastLiveDecode: TimeInterval = 0
+    /// The path is read here as the finger moves, ahead of the lift (`prepareSwipe`). A new one starts with
+    /// every new decoder or lexicon.
+    @ObservationIgnored private var swipeMemo = SwipeMemo()
+    /// Whether a reading ahead is under way: the next one starts when it is done, on the path as it is then.
+    @ObservationIgnored private var isPreparingSwipe = false
 
     private struct SwipeLive {
         var previous: Int?
@@ -313,6 +318,7 @@ final class TypingController {
     /// The swipe decoder reads the same letters frames as the tap decoder and follows them.
     private func rebuildSwipeDecoder() {
         swipeDecoder = model.map { SwipeDecoder(model: $0, frames: lettersFrames) }
+        swipeMemo = SwipeMemo()
     }
 
     /// The height of the key plane: everything under the strip. Search makes the keyboard taller
@@ -678,7 +684,7 @@ final class TypingController {
     /// are calls on the plane. Once the batch is done, a change to the text re-evaluates shift
     /// and the suggestions, and a changed page or shift goes to the plane.
     private func apply(_ effects: [TypingEffect]) {
-        var textChanged = false
+        var textChanged = false, swiped = false
         for effect in effects {
             if let sink = searchSink, routeToSearch(effect, sink) { continue }
             switch effect {
@@ -737,10 +743,13 @@ final class TypingController {
             case .swipeUpdate(let path):
                 swipeUpdate(path)
             case .swipeEnded(let path, let times):
-                if swipeEnded(path: path, times: times) { textChanged = true }
+                if swipeEnded(path: path, times: times) { (textChanged, swiped) = (true, true) }
             }
         }
         if textChanged { textChangedByKeys() }
+        // The preview has just left the strip and the other readings come with this pass: together they are
+        // one drawing. A turn apart they were two, about 5 ms each on the phone (2026-12-31).
+        if swiped { runTextRefresh() }
         flushState()
     }
 
@@ -1191,6 +1200,10 @@ final class TypingController {
             }
         }
         autocorrector?.lexicon = lexicon
+        swipeMemo = SwipeMemo()
+        // A swipe under way goes on with the new words: its old ones would fill the new memo.
+        swipeLive?.lexicon = lexicon
+        swipeLive?.autocorrector = autocorrector
     }
 
     /// Whether the word before the cursor is one to count when it ends: typed or swiped just now, or
@@ -1825,6 +1838,7 @@ final class TypingController {
         }
         guard swipeLive != nil else { return }
         swipeLive?.path = path
+        prepareSwipe()
         let wait = DS.Keyboard.swipeLiveDecodeSeconds - (time - lastLiveDecode)
         guard wait > 0 else { return decodeLiveSwipe() }
         // The path's newest end is read too, also when the finger then rests: the preview had stayed
@@ -1838,6 +1852,27 @@ final class TypingController {
         }
     }
 
+    /// Reads the path as far as the finger has come, in the background. The last move of a swipe comes a
+    /// frame or more before the lift, so the lift mostly finds its word read (`SwipeMemo`), and the main
+    /// thread, which the next touches wait for, only puts it in its sentence.
+    private func prepareSwipe() {
+        guard !isPreparingSwipe, let decoder = swipeDecoder, let live = swipeLive else { return }
+        let memo = swipeMemo
+        guard !memo.has(path: live.path, previous: live.previous) else { return }
+        isPreparingSwipe = true
+        swipeQueue.async { [weak self] in
+            _ = memo.readings(path: live.path, previous: live.previous) {
+                decoder.decode(
+                    path: live.path, times: nil, previous: live.previous, lexicon: live.lexicon,
+                    limit: Autocorrector.swipeReadingLimit)
+            }
+            Task { @MainActor [weak self] in
+                self?.isPreparingSwipe = false
+                self?.prepareSwipe()
+            }
+        }
+    }
+
     private func decodeLiveSwipe() {
         guard let decoder = swipeDecoder, let live = swipeLive else { return }
         swipeLive?.isWaiting = false
@@ -1847,10 +1882,13 @@ final class TypingController {
         let prediction = swipesJoin ? nil : answers[live.boundary]
         swipeLiveGeneration += 1
         let generation = swipeLiveGeneration
+        let memo = swipeMemo
         swipeQueue.async { [weak self] in
-            let readings = decoder.decode(
-                path: path, times: nil, previous: live.previous, lexicon: live.lexicon,
-                limit: Autocorrector.swipeReadingLimit)
+            let readings = memo.readings(path: path, previous: live.previous) {
+                decoder.decode(
+                    path: path, times: nil, previous: live.previous, lexicon: live.lexicon,
+                    limit: Autocorrector.swipeReadingLimit)
+            }
             let best = (live.autocorrector?.rankSwipe(readings, boundary: live.boundary, prediction: prediction)
                 ?? readings).first?.text
             Task { @MainActor [weak self] in
@@ -1926,9 +1964,8 @@ final class TypingController {
 
     /// Types the swiped word, when the decoder has one. Returns whether it typed.
     ///
-    /// The decode runs here, on the main thread, at the lift. Its cost is the benchmark's: under a
-    /// millisecond at the 99th percentile in a release build on a Mac, a few on a phone, in the
-    /// time the keyboard spends on a key tap. Doing it synchronously also keeps the order: the
+    /// The path has mostly been read in the background by now (`prepareSwipe`); when the lift added a last
+    /// point, it is read here, on the main thread. Finishing synchronously keeps the order: the
     /// word is in the field before the next effect of the same event (a second finger's delete) and
     /// before any later key's insert, which an asynchronous decode could not promise without a
     /// queue of pending inserts.
@@ -1948,10 +1985,11 @@ final class TypingController {
         let tail = String(before.suffix(Self.contextLimit))
         let previousWord = swipesJoin ? nil : SwipeInsertion.previousWord(before: tail)
         let previous = previousWord.flatMap { model.id(of: $0) }
-
-        var candidates = decoder.decode(
-            path: path, times: times, previous: previous, lexicon: autocorrector?.lexicon ?? .empty,
-            limit: Autocorrector.swipeReadingLimit)
+        var candidates = swipeMemo.readings(path: path, previous: previous) {
+            decoder.decode(
+                path: path, times: times, previous: previous, lexicon: autocorrector?.lexicon ?? .empty,
+                limit: Autocorrector.swipeReadingLimit)
+        }
         guard !candidates.isEmpty else { return false }
 
         let needsSpace = !swipesJoin && SwipeInsertion.needsLeadingSpace(before: before)

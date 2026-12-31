@@ -52,6 +52,7 @@ struct EmojiPanel: View {
                         categories: categories,
                         rows: Self.rows(fitting: geometry.size.height, preferred: preferredRows),
                         columns: columns,
+                        pitch: isCompact ? nil : DS.Keyboard.emojiColumnPitch,
                         controller: grid,
                         onSection: { section = $0 },
                         onSelect: { type($0) },

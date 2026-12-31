@@ -202,8 +202,25 @@ import UIKit
         }
     }
 
+    /// The contacts' names arrive half way through a swipe: the word is the one it is with the names there
+    /// from the start, not one read with the words of before.
+    func names() async {
+        for (i, name) in ["Kushagra", "Ishita", "Zubair", "Shubham", "Aarav", "Kritika"].enumerated() {
+            var typed: [String] = []
+            for early in [true, false] {
+                let bring = { self.t.typing.setSystemLexicon([(name, name)]) }
+                await fresh("call "); t.typing.setSystemLexicon([]); await sleep(0.3)
+                if early { bring() } else { t.midway = bring }
+                t.random = Random(seed: UInt64(i + 1)); _ = await t.swipe(name.lowercased()); t.midway = nil
+                typed.append(h.text)
+            }
+            expect(typed[0] == typed[1], "\(name): '\(typed[0])' with the name there, '\(typed[1])' when it came midway")
+        }
+    }
+
     func run(_ name: String) async {
         switch name {
+        case "names": await names()
         case "joined": await joined()
         case "chosen": await chosen()
         case "field": await field()

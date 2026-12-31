@@ -99,40 +99,38 @@ struct SuggestionStrip: View {
     private static let slotCount = 3
 
     @ViewBuilder private func cell(at slot: Int) -> some View {
-        if let preview = typing.swipePreview {
-            // A swipe in progress: its best reading in the centre, not tappable, and nothing else.
-            if slot == 1 {
-                Text(preview)
-                    .font(DS.Keyboard.suggestionEmphasisFont)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(DS.Keyboard.suggestionMinimumScale)
-                    .padding(.horizontal, DS.Keyboard.suggestionInset)
-                    .offset(y: DS.Keyboard.suggestionTextOffset)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                Color.clear.frame(maxWidth: .infinity)
-            }
-        } else if slot == 0, let original = typing.undoChip {
+        if slot == 0, typing.swipePreview == nil, let original = typing.undoChip {
             undoChip(original)
-        } else if slot < typing.suggestions.count {
-            let suggestion = typing.suggestions[slot]
-            Button { typing.choose(suggestion) } label: {
-                Text(Self.title(for: suggestion))
-                    .font(slot == 1 ? DS.Keyboard.suggestionEmphasisFont : DS.Keyboard.suggestionFont)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(DS.Keyboard.suggestionMinimumScale)
-                    .padding(.horizontal, DS.Keyboard.suggestionInset)
-                    .offset(y: DS.Keyboard.suggestionTextOffset)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background { if slot == 1 { autocorrectPill } }
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
         } else {
-            Color.clear.frame(maxWidth: .infinity)
+            wordCell(at: slot)
         }
+    }
+
+    /// One button for every state of a cell, also an empty one and the preview of a swipe in progress (its
+    /// best reading in the centre, not tappable, and nothing else). Only the text in it changes: with the
+    /// buttons taken away for the preview and made again at the lift, that drawing took about 9 ms on the
+    /// phone and not 7 (2026-12-31).
+    private func wordCell(at slot: Int) -> some View {
+        let preview = typing.swipePreview
+        let suggestion = preview == nil && slot < typing.suggestions.count ? typing.suggestions[slot] : nil
+        let text = suggestion.map(Self.title) ?? (slot == 1 ? preview : nil) ?? ""
+        return Button {
+            if let suggestion { typing.choose(suggestion) }
+        } label: {
+            Text(text)
+                .font(slot == 1 ? DS.Keyboard.suggestionEmphasisFont : DS.Keyboard.suggestionFont)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(DS.Keyboard.suggestionMinimumScale)
+                .padding(.horizontal, DS.Keyboard.suggestionInset)
+                .offset(y: DS.Keyboard.suggestionTextOffset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background { if slot == 1 { autocorrectPill } }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(suggestion != nil)
+        .accessibilityHidden(suggestion == nil)
     }
 
     /// The soft pill behind the centre word that the space bar will apply. It animates on
@@ -140,7 +138,7 @@ struct SuggestionStrip: View {
     /// that stays pending through more keystrokes does not pulse.
     private var autocorrectPill: some View {
         ZStack {
-            if typing.autocorrectSlot == 1 {
+            if typing.autocorrectSlot == 1, typing.swipePreview == nil {
                 RoundedRectangle(cornerRadius: DS.Keyboard.autocorrectPillRadius, style: .continuous)
                     .fill(DS.Keyboard.autocorrectPill)
                     .padding(DS.Keyboard.autocorrectPillInset)

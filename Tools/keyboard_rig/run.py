@@ -40,6 +40,7 @@ SCENARIOS = [
     ("rewritten", "TEST=rewritten LAG=0.2", 0),
     ("drawn out", "TEST=drawnout PACE=0.08", 0),
     ("short", "TEST=short PACE=0.1", 0),
+    ("names", "TEST=names", 0),
     ("short late", "TEST=short PACE=0.08 LAG=0.15 JITTER=0.1 IDENTITY=flicker", 0),
     ("anything", "TEST=anything LAG=0.05 JITTER=0.1 SEED=3", 3),
     ("anything 2", "TEST=anything LAG=0.15 JITTER=0.1 IDENTITY=flicker SEED=8", 3),

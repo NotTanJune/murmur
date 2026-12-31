@@ -283,7 +283,8 @@ scrolls sideways, and the category bar. There is no section title any more: the 
 category in the bar names the section. The field takes the title's place and is taller, so the
 panel fits four rows in portrait and three turned, where it fitted five and three. The
 panel matches the stock keyboard's size (measured 2026-11-26 from the owner's screenshots, iPhone
-15 Pro, 393 pt): 7 columns (pitch about 54 pt, `emojiColumns`), faces 35 pt wide on
+15 Pro, 393 pt): in portrait a 52 pt column pitch, 7 pt in, with 23 pt more between sections, so an eighth column
+shows a slice (`emojiColumnPitch`, measured again 2026-12-31; it was 7 equal columns), faces 35 pt wide on
 screen (a 38 pt font), a row pitch of about 54 pt, four rows, and a keyboard about 40 pt taller
 than the stock letters keyboard. In portrait the keyboard is therefore `emojiExtraHeight` (48 pt)
 taller while the grid shows (305 pt; `TypingController.setEmojiPanelShown`, called from
@@ -323,8 +324,13 @@ The new size has not been seen on a device.
 Skin tones cover single-modifier forms only, so couples and two-tone handshakes show their base
 form with no variants. A long press shows the tone row; the choice is remembered per base emoji
 in the shared defaults (`EmojiTonePreference`), the grid shows that form, and Frequently Used
-records the typed form, once per emoji: a new tone replaces the older one at the front, and a list
-stored before that rule reads with only its newest tone of each (`EmojiRecentList`, 2026-11-27). The tone row cannot rise above the keyboard's top edge, so for the first
+keeps one entry per emoji, in the tone typed last (the owner's choice, 2026-11-27; Apple's keeps each tone apart).
+**Frequently Used is ordered by Apple's score, not newest first** (`EmojiUsage`, 2026-12-31): each use is
+worth 1 / (1 + 0.1 x emoji typed since) and the sum ranks the emoji, read off this Mac's EmojiFoundation by
+typing into its list in memory. The section always holds 32, made up with common emoji, and the grid shows
+only full columns of it (`EmojiGrid.counts`): five recents used to leave a half-empty column before the
+smileys, which the owner called very off. The first start takes the order of the owner's stock keyboard from
+`ios/TypingLM/emoji-seed.txt`, which is theirs and git-ignored: **never commit it**. The tone row cannot rise above the keyboard's top edge, so for the first
 row it opens below the pressed emoji instead (above it everywhere else). **Press, hold and slide** (2026-11-26, unverified on a device): the grid's
 long-press recognizer keeps reporting after it opens the row, and forwards the finger's location
 in the panel's coordinates (`onToneDrag`) and its lift (`onToneRelease`). While it is down the
@@ -799,10 +805,11 @@ on a key ends the swipe first (`swipeEnded`, then the new finger's own effects, 
 cancelled swipe emits `swipeUpdate([])`, which only clears the trail. **Decode.** While the finger
 moves the controller decodes off the main thread at most every `swipeLiveDecodeSeconds` (70 ms)
 and shows the best reading in the strip's centre cell (`swipePreview`); a result overtaken by a
-newer one or by the end of the swipe is dropped by a generation counter. At the lift it decodes
-once on the main thread, because the benchmark's 99th percentile is 0.54 ms in a release build
-on a Mac (2026-11-25; a phone is slower, unmeasured) and the word must be in the field before any
-later effect or key. **What
+newer one or by the end of the swipe is dropped by a generation counter. The path is also read ahead
+at each move (`prepareSwipe`, `SwipeMemo`, 2026-12-31), so the lift, which finishes on the main thread because
+the word must be in the field before any later effect or key, mostly finds its readings made. **Whoever changes
+the decoder or the lexicon starts a new memo and hands the new lexicon to the swipe under way** (`swipeLive`):
+contacts' names that arrived mid-swipe left old readings in the new memo, and "Kushagra" came out "krna". **What
 is typed.** The word goes in after a space unless the text before the cursor is empty, ends in
 whitespace or ends in an opening mark (`SwipeInsertion.needsLeadingSpace`). A word typed just
 before it is finished first, as a space would finish it (autocorrect, a lone "i"), unless that word
@@ -1285,7 +1292,14 @@ again, and for long or jumbled words to be tried.
   is now decoded in the background as each letter lands and at each answer of the language model
   (`prepareWordEnd`, `Autocorrector.wordEnd`), and the space finds the reading in `DecodeMemo`, or waits for the
   rest of one under way: 2.2 ms at most over the same text. `run.py --stalls` measures it, alone on a quiet Mac.
-  `KeyTapPacer` also turns touches that waited into one click and tap. How long the phone stalled was not measured.
+  `KeyTapPacer` also turns touches that waited into one click and tap.
+- **Measured on the owner's iPhone 15 Pro** (2026-12-31, a temporary timer, driven at about ten keys a second with
+  many slips): a key's own work takes 0.6 ms at the finger's landing and 0.4 at its lift, a space with its
+  correction 1.0 and at most 3.0, a language model answer 7 to 18 in the background. The lift of a swipe held
+  the main thread for 18 ms, at most 24, because the strip was drawn twice: once as the preview left and again a
+  turn later with the other readings. It is one pass now (`apply`, `swiped`), with buttons that stay
+  (`SuggestionStrip.wordCell`): 11 ms, at most 14. The phone runs slower when idle than while Bark compiles, so
+  measure it at rest.
 - **Not covered:** the last word of a message sent with the app's own button (no key ends it, and the text
   is gone when the host reports), and fields that turn autocorrection off, as some mail apps do.
 - **White keys after an app switch.** Key layers hold plain colours. iOS draws both styles for the app

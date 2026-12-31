@@ -417,8 +417,12 @@ public enum DS {
         /// apply the extra height) still fits four rows (167 pt for the grid, 167 / 40 = 4).
         public static let emojiMinCellHeight: CGFloat = 40
         public static let emojiMinRows = 3
-        /// Columns in view at once, so a cell is the panel's width over this. The stock keyboard
-        /// shows 7 (column pitch about 56 pt on 393 pt).
+        /// Apple's columns in portrait, measured on the owner's iPhone 15 Pro (2026-12-31): a 52 pt pitch, the
+        /// first one 7 pt in, so the eighth shows a slice and says there is more, and a gap between sections.
+        public static let emojiColumnPitch: CGFloat = 52
+        public static let emojiLeadingInset: CGFloat = 7
+        public static let emojiSectionGap: CGFloat = 23
+        /// Columns in view at once where a cell is the grid's width over this: the search results.
         public static let emojiColumns = 7
         /// The stock faces are 35 pt wide on screen (105 px at 3x, measured 2026-11-27 against
         /// the owner's screenshot of Apple's picker); a 40 pt font drew them 37 pt, so 38.
