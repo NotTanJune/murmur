@@ -76,6 +76,36 @@ final class KeyboardDictation {
     @ObservationIgnored var isHindiWord: () -> @Sendable (String) -> Bool = { { _ in false } }
     /// Says which words are contacts or terms of the owner's; made anew for each dictation.
     @ObservationIgnored var isName: () -> (String) -> Bool = { { _ in false } }
+    /// A dictation whose keyboard closed before it was typed, for the strip to offer.
+    private(set) var kept: String?
+    /// The same for the process: iOS makes a new controller at many appearances.
+    @ObservationIgnored private static var undelivered: Undelivered?
+    /// The hold being finished after its keyboard closed. Another controller's press waits for it,
+    /// because both would use the shared model.
+    @ObservationIgnored private static var keptHold: Hold?
+    /// The dictation of the keyboard on screen, which types what an earlier one left.
+    @ObservationIgnored private static weak var onScreen: KeyboardDictation?
+    /// How long a dictation that was not typed is offered. It stays in the history after that.
+    static let keptSeconds: TimeInterval = 600
+
+    /// A text field as an extension can know it.
+    private struct Field {
+        let id: UUID?
+        let text: String
+
+        /// The same field for certain: the same identity, or a new one over the same text. An empty
+        /// field with another identity may be another conversation.
+        func isSame(as other: Field) -> Bool {
+            (id != nil && id == other.id) || (!text.isEmpty && text == other.text)
+        }
+    }
+
+    private struct Undelivered {
+        let text: String
+        let fields: [Field]
+        let date: Date
+    }
+
     /// Apple's model for Hindi among English is installed and ready. One per process, like Bark.
     private static var isHindiReady = false
 
@@ -185,6 +215,10 @@ final class KeyboardDictation {
         /// Set when the hold was thrown away (failure, keyboard closed). Nothing from an
         /// abandoned hold is typed or recorded.
         var isAbandoned = false
+        /// The field at the press, and the one at the moment the keyboard closed.
+        var fields: [Field] = []
+        /// The keyboard closed before this hold was typed: its text is kept and not typed at once.
+        var isKept = false
         /// Set just before `finish` calls `engine.finish()`, so an abandon that comes later does
         /// not end the engine a second time (the batch engine would decode twice).
         var engineFinishStarted = false
@@ -260,6 +294,7 @@ final class KeyboardDictation {
             openMicrophone()
             scheduleIdleClose()
         }
+        Self.onScreen = self
         Task {
             await AppleSpeechEngine.prewarm()
             guard Settings.shared.dictationHindi, !Self.isHindiReady else { return }
@@ -269,21 +304,35 @@ final class KeyboardDictation {
         writeStatus()
     }
 
-    /// The keyboard went away. A hold still in flight is thrown away: `abandonHold` clears
-    /// `hold`, and `finish` types and records only while its hold is still the current one,
-    /// so an abandoned hold leaves no text and no run.
+    /// The keyboard went away. A hold that heard something ends as if the key had come up and its
+    /// text is kept (`keep`); one that heard nothing is thrown away.
     func keyboardDisappeared() {
         isVisible = false
         reopenTask?.cancel()
         idleCloseTask?.cancel()
         idleCloseTask = nil
-        let pausedOtherAudio = hold.map { $0.released == nil && $0.otherAudioWasPlaying } ?? false
-        if hold != nil { abandonHold(reason: "keyboard closed") }
+        var pausedOtherAudio = false
+        if let hold {
+            if hold.heardAudio {
+                // Its release hands the other audio back.
+                keep(hold)
+            } else {
+                pausedOtherAudio = hold.released == nil && hold.otherAudioWasPlaying
+                abandonHold(reason: "keyboard closed")
+            }
+        }
+        if Self.onScreen === self { Self.onScreen = nil }
+        kept = nil
         gesture.reset()
         closeMicrophone()
         micState = .off
         if pausedOtherAudio { resumeOtherAudio() }
-        if case .failed = state {} else { state = .idle }
+        switch state {
+        case .failed: break
+        // A kept hold is still being finished, and the m says so if the keyboard comes back first.
+        case .finishing where hold != nil: break
+        default: state = .idle
+        }
         // Going away normally means Bark did not kill this process, but only once it has loaded:
         // a keyboard that closes mid-load leaves the marker armed, since the load is the
         // riskiest window.
@@ -291,6 +340,68 @@ final class KeyboardDictation {
             Self.marker.disarm()
             Self.armedByThisProcess = false
         }
+    }
+
+    // MARK: A keyboard that closes during a dictation
+
+    /// Finishes a hold whose keyboard has closed. The text goes into the history and is typed or
+    /// offered when a keyboard is next on screen (`deliverKept`).
+    private func keep(_ hold: Hold) {
+        guard !hold.isKept else { return }
+        hold.isKept = true
+        hold.fields.append(currentField())
+        Self.keptHold = hold
+        if hold.released == nil { release() }
+        if let finishing = hold.finishTask { Self.stayAwake(until: finishing) }
+        Self.log.info("keyboard closed during a dictation; finishing it")
+    }
+
+    /// Asks iOS not to suspend the extension until `task` is done. Not on the main actor: the block
+    /// runs on a queue of the system's, and an inherited isolation is asserted there.
+    private nonisolated static func stayAwake(until task: Task<Void, Never>) {
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            await task.value
+            // The history is written on a queue of its own just after.
+            try? await Task.sleep(for: .milliseconds(500))
+            done.signal()
+        }
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "Finishing a dictation") { @Sendable isExpired in
+            if isExpired { done.signal() } else { done.wait() }
+        }
+    }
+
+    private func currentField() -> Field {
+        guard let proxy = proxy() else { return Field(id: nil, text: "") }
+        let id: UUID? = proxy.documentIdentifier
+        return Field(id: id, text: (proxy.documentContextBeforeInput ?? "") + (proxy.documentContextAfterInput ?? ""))
+    }
+
+    /// Types what an earlier keyboard left if this is certainly the field it was for, and offers it in
+    /// the strip otherwise: it must not land in another conversation by itself.
+    func deliverKept() {
+        guard isVisible, let left = Self.undelivered else { return }
+        guard Date().timeIntervalSince(left.date) < Self.keptSeconds else {
+            Self.undelivered = nil
+            kept = nil
+            return
+        }
+        let field = currentField()
+        if left.fields.contains(where: { $0.isSame(as: field) }) { typeKept() } else { kept = left.text }
+    }
+
+    func typeKept() {
+        guard let left = Self.undelivered, insert(left.text) != nil else { return }
+        dropKept()
+        if Settings.shared.soundEnabled { KeyboardSounds.play(.done) }
+        haptics.typed()
+    }
+
+    /// The offer goes, by its own button or because the owner types on. The history keeps the text.
+    func dropKept() {
+        guard kept != nil || Self.undelivered != nil else { return }
+        Self.undelivered = nil
+        kept = nil
     }
 
     /// If this process found the marker armed at launch and did not arm it since, a missing file
@@ -538,7 +649,7 @@ final class KeyboardDictation {
 
     /// Touch down starts recording at once, so a hold loses nothing to the tap check.
     func touchDown() {
-        switch gesture.touchDown(at: Date(), busy: hold != nil || isTearingDown) {
+        switch gesture.touchDown(at: Date(), busy: hold != nil || isTearingDown || Self.keptHold != nil) {
         case .start: pressDown()
         case .lock, .finish, .none: break
         }
@@ -566,7 +677,7 @@ final class KeyboardDictation {
     // MARK: Hold
 
     private func pressDown() {
-        guard hold == nil, !isTearingDown else { return }
+        guard hold == nil, !isTearingDown, Self.keptHold == nil else { return }
         // The app may have changed a setting since the keyboard appeared (Training, engine).
         let settings = Settings.shared
         settings.reloadFromDefaults()
@@ -607,6 +718,7 @@ final class KeyboardDictation {
             FoundationModelFormatter.prewarm()
             hold.pipeline = CleanupPipeline(formatter: FoundationModelFormatter())
         }
+        hold.fields = [currentField()]
         self.hold = hold
         isLocked = false
         heardAudio = false
@@ -702,6 +814,9 @@ final class KeyboardDictation {
         state = .finishing
         hold.finishWatchdog = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.teardownTimeoutSeconds))
+            // The clock runs on while iOS has the closed keyboard suspended, the work does not: a kept
+            // hold gets its time again once the process is back.
+            if hold.isKept { try? await Task.sleep(for: .seconds(Self.teardownTimeoutSeconds)) }
             guard !Task.isCancelled else { return }
             self?.holdTimedOut(hold, phase: "finishing")
         }
@@ -1010,11 +1125,14 @@ final class KeyboardDictation {
         // above has already cleared `self.hold` and nothing is typed or recorded.
         guard self.hold === hold else { return }
         if let finished, !finished.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            // A gone proxy (its view controller was deallocated) means nowhere to type: the
-            // hold is dropped, not filed as delivered.
-            if let deliveredAt = insert(finished.text) {
-                if settings.soundEnabled { KeyboardSounds.play(.done) }
-                haptics.typed()
+            // A gone proxy (its view controller was deallocated) means nowhere to type. A kept
+            // hold is not typed here, but filed all the same.
+            let deliveredAt = hold.isKept ? nil : insert(finished.text)
+            if deliveredAt != nil || hold.isKept {
+                if deliveredAt != nil {
+                    if settings.soundEnabled { KeyboardSounds.play(.done) }
+                    haptics.typed()
+                }
                 var run = DictationRun(
                     date: released,
                     engine: engineName,
@@ -1022,7 +1140,7 @@ final class KeyboardDictation {
                     processSeconds: readyAt.timeIntervalSince(released),
                     text: finished.text,
                     corrections: finished.applied.isEmpty ? nil : finished.applied,
-                    deliverySeconds: deliveredAt.timeIntervalSince(released),
+                    deliverySeconds: deliveredAt?.timeIntervalSince(released),
                     cleanup: usesAppleIntelligence ? CleanupEngine.appleIntelligence.displayName : nil
                 )
                 run.rawText = raw
@@ -1049,6 +1167,13 @@ final class KeyboardDictation {
         self.hold = nil
         if case .failed = state {} else { state = .idle }
         scheduleIdleClose()
+        if hold.isKept {
+            Self.keptHold = nil
+            if let text = finished?.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Self.undelivered = Undelivered(text: text, fields: hold.fields, date: Date())
+                Self.onScreen?.deliverKept()
+            }
+        }
     }
 
     /// Where a delivered hold's release time went: the engine, then cleanup and the dictionary.
@@ -1083,6 +1208,7 @@ final class KeyboardDictation {
     private func holdTimedOut(_ hold: Hold, phase: String) {
         Self.log.fault("hold \(hold.engineName, privacy: .public) did not finish \(phase, privacy: .public) within \(Self.teardownTimeoutSeconds, format: .fixed(precision: 0)) s; dropping it")
         hold.isAbandoned = true
+        if Self.keptHold === hold { Self.keptHold = nil }
         hold.limit?.cancel()
         hold.finishWatchdog?.cancel()
         hold.teardownWatchdog?.cancel()
@@ -1114,6 +1240,7 @@ final class KeyboardDictation {
         guard let hold else { return }
         self.hold = nil
         hold.isAbandoned = true
+        if Self.keptHold === hold { Self.keptHold = nil }
         hold.limit?.cancel()
         gesture.reset()
         isLocked = false

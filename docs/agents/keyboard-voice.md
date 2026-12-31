@@ -192,8 +192,13 @@ Apple" and the stopped and failed equivalents. Nothing shows when all is ready.
 **Holds.** Touch-down starts recording at once. A quick tap locks recording on and the next tap
 ends it; a long touch is a hold and ends on release (`HoldGesture`). A hold ends by itself at
 `KeyboardDictation.maxHoldSeconds` (300 s) and finishes as if the key had come up, because the
-engine, the recording and the run log each keep a copy of the audio in memory. A hold still in
-flight when the keyboard disappears is abandoned: nothing is typed and no run is filed. A press
+engine, the recording and the run log each keep a copy of the audio in memory. **A keyboard that closes
+during a hold does not lose it** (`keep`): the hold ends as if the key had come up, iOS is asked not to
+suspend the extension meanwhile (`stayAwake`), and the text goes into the history. When a keyboard is next on
+screen, also another controller's, it is typed by itself only into what is certainly the same field (the same
+identity, or a new one over the same text that is not empty); anywhere else the strip offers it for one tap, for
+`keptSeconds` or until the owner types, because an empty field may be another conversation. Only a hold that
+heard nothing is abandoned: nothing is typed and no run is filed. A press
 is ignored while the last hold finishes or its engine is being wound down, and the key dims to
 say so. If a release's finish or an abandon's teardown has not completed
 `KeyboardDictation.teardownTimeoutSeconds` (20 s) later, a watchdog logs a fault, drops the hold,

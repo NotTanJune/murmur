@@ -89,6 +89,8 @@ final class TypingController {
     @ObservationIgnored private(set) var emojiExtraHeight: CGFloat = 0
     /// The keyboard's height changed (search opened or closed): the view controller lays out again.
     @ObservationIgnored var onHeightChange: () -> Void = {}
+    /// The owner typed, deleted or chose something: an offered dictation gives way.
+    @ObservationIgnored var onTextChangedByKeys: () -> Void = {}
     /// The keyboard went away with search open; the view returns to the emoji grid.
     @ObservationIgnored var onSearchAbandoned: () -> Void = {}
     /// The globe key's touches, with their event, for the keyboard list. Set by the controller.
@@ -1477,6 +1479,7 @@ final class TypingController {
     // MARK: - Shift
 
     private func textChangedByKeys() {
+        onTextChangedByKeys()
         scheduleTextRefresh()
     }
 

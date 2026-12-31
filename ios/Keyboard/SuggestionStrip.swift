@@ -74,6 +74,8 @@ struct SuggestionStrip: View {
     @ViewBuilder private var suggestionCells: some View {
         if capsuleShowing {
             Color.clear.frame(maxWidth: .infinity)
+        } else if let text = dictation.kept {
+            keptOffer(text)
         } else if !typing.suggestions.isEmpty || typing.undoChip != nil || typing.swipePreview != nil {
             HStack(spacing: 0) {
                 ForEach(0..<Self.slotCount, id: \.self) { slot in
@@ -93,6 +95,40 @@ struct SuggestionStrip: View {
         } else {
             Color.clear.frame(maxWidth: .infinity)
         }
+    }
+
+    /// A dictation whose keyboard closed before it was typed, over all three cells: a tap types it, the
+    /// cross lets it go. Typing on lets it go too.
+    private func keptOffer(_ text: String) -> some View {
+        HStack(spacing: 0) {
+            Button(action: dictation.typeKept) {
+                Text(text)
+                    .font(DS.Keyboard.suggestionEmphasisFont)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .padding(.horizontal, DS.Keyboard.suggestionInset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background {
+                        RoundedRectangle(cornerRadius: DS.Keyboard.autocorrectPillRadius, style: .continuous)
+                            .fill(DS.Keyboard.autocorrectPill)
+                            .padding(DS.Keyboard.autocorrectPillInset)
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Type the last dictation")
+            .accessibilityValue(text)
+            Button(action: dictation.dropKept) {
+                Image(systemName: "xmark")
+                    .font(DS.Keyboard.undoChipIconFont)
+                    .frame(width: DS.Keyboard.functionKeyWidth)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(KeyPressStyle())
+            .accessibilityLabel("Dismiss")
+        }
+        .frame(maxWidth: .infinity)
     }
 
     /// Always three cells, so the middle one stays in the middle with fewer suggestions.

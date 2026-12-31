@@ -3,7 +3,36 @@ import MurmurDesign
 import MurmurKit
 import SwiftUI
 
-/// The listening capsule's window.
+/// Shows the listening capsule for as long as a hold is live, in a window made for that hold.
+///
+/// Never keep one window for the life of the app. macOS lists the Spaces a `.canJoinAllSpaces` window
+/// belongs to, and that list goes stale: on 2026-12-31 the window made at launch belonged to two of four
+/// Spaces, so over a full-screen app it faded in with nobody to see it. A new window joins them all.
+@MainActor
+final class HUD {
+    private let controller: DictationController
+    private var panel: HUDPanel?
+
+    init(controller: DictationController) {
+        self.controller = controller
+    }
+
+    /// Called on every move between active states, not only the first; the capsule fades in once.
+    func present() {
+        guard panel == nil else { return }
+        let panel = HUDPanel(controller: controller)
+        self.panel = panel
+        panel.present()
+        if !panel.isOnActiveSpace { Log.app.error("HUD: the panel is not on the Space in front") }
+    }
+
+    func dismiss() {
+        panel?.dismiss()
+        panel = nil
+    }
+}
+
+/// The listening capsule's window, used for one hold (`HUD`).
 ///
 /// It must never become key and never take focus: dictation inserts text into the field
 /// another app has focused, and a panel that took key status or activated Murmur would pull
@@ -18,12 +47,6 @@ import SwiftUI
 ///  - the hosted view has nothing focusable in it.
 @MainActor
 final class HUDPanel: NSPanel {
-    /// Bumped by every present and dismiss, so a fade-out that finishes after the panel was
-    /// brought back does not hide it.
-    private var generation = 0
-    /// What the panel is heading toward, as opposed to what `alphaValue` reads mid-fade.
-    private var isShown = false
-
     init(controller: DictationController) {
         let inset = 2 * DS.HUD.margin
         super.init(
@@ -68,28 +91,19 @@ final class HUDPanel: NSPanel {
         ))
     }
 
-    /// Called on every move between active states, not only the first; re-fading an
-    /// already visible capsule would make it flicker mid-utterance.
     func present() {
-        if isVisible, isShown { return }
-        isShown = true
-        generation += 1
         reposition()
         alphaValue = 0
         orderFrontRegardless()
         fade(to: 1, completion: nil)
     }
 
+    /// Fades out and leaves the screen. The completion keeps the panel alive until then: its owner has
+    /// already let go of it.
     func dismiss() {
-        isShown = false
-        generation += 1
-        let token = generation
-        fade(to: 0) { [weak self] in
+        fade(to: 0) {
             // Not main-actor isolated, so hop rather than assume.
-            Task { @MainActor in
-                guard let self, self.generation == token else { return }
-                self.orderOut(nil)
-            }
+            Task { @MainActor in self.orderOut(nil) }
         }
     }
 

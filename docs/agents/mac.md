@@ -98,6 +98,11 @@ Settings → Training on the Mac has an "Import from iPhone" button (`TrainingIm
 an export from the phone with `/usr/bin/ditto`, which iOS does not have, and merges the runs
 into the Mac's history and recordings.
 
+**The listening pill gets a new window for every hold** (`HUD` in `HUDPanel.swift`). A window kept from launch
+goes missing over full-screen apps: macOS's list of the Spaces it belongs to goes stale, and it then fades in on a
+Space that is not in front. `isVisible` and `alphaValue` say nothing about that, and a picture taken by window number
+shows it all the same; ask `isOnActiveSpace`, or `kCGWindowIsOnscreen`.
+
 ## Not built yet
 
 1. **Command Mode.** Holding a second key over selected text would rewrite it on request, such as

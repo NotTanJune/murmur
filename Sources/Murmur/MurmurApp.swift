@@ -62,7 +62,7 @@ struct MurmurApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller = DictationController()
-    private var hud: HUDPanel?
+    private var hud: HUD?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Diagnostic: run S1-mini from the installed bundle on fixed samples, print, and quit.
@@ -114,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // panel or the first completed dictation to touch its lazy singleton.
         _ = DictionaryStore.shared
 
-        hud = HUDPanel(controller: controller)
+        hud = HUD(controller: controller)
         Sounds.preload()
 
         let hasAccessibility = Permissions.hasAccessibility
