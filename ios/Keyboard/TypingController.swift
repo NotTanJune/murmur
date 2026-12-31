@@ -685,6 +685,7 @@ final class TypingController {
         if case .began = event {
             if searchSink == nil { recheckAutoShift() }
             engine.swipeEnabled = searchSink == nil && swipeAllowed
+            engine.startsWord = engine.swipeEnabled && !swipesJoin && startsWord
             plane?.swipeTrailWidth = swipeTrailWidth
         }
         if case .began(_, _, let time) = event { touchTime = time } else { touchTime = now }
@@ -1896,6 +1897,14 @@ final class TypingController {
         case .number, .decimal, .phone: return false
         case .default, .webSearch, .url, .email, .social, .numbersAndPunctuation: return true
         }
+    }
+
+    /// Whether a word may start at the cursor. Asked at every touch, so it is answered from the
+    /// keyboard's own copy of the text; the field is read only when there is none.
+    private var startsWord: Bool {
+        if swipeOffer != nil { return true }
+        guard let text = tracker.text ?? proxy().map(Self.contextBefore), let last = text.last else { return true }
+        return last.isWhitespace
     }
 
     /// In a web or email address field swiped words join with no space between them or before

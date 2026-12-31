@@ -80,7 +80,10 @@ had moved more than a pitch in all by then ("the" curls back past its t), (`acce
 row has opened. From then on its key never types, its pop-up is hidden, no accent row can open however long it
 dwells, and every move emits `swipeUpdate(path)` with the whole path so far. Any touch that stays within one
 pitch, or travels later than 0.36 s, is the old touch exactly: it types the key it landed on unless it slid
-more than `slideCommitDistance` (12 pt), then the key under the lift. `TypingEngineTests` is unchanged and
+more than `slideCommitDistance` (12 pt), then the key under the lift. **The exception is "we" and "as"**
+(`neighbourWords`): their keys are one pitch apart, so the stroke never gets past it and typed its last letter.
+A quick stroke of at least 0.6 pitch that spells one of them is a swipe, but only where a word may start
+(`startsWord`); inside a word it is a slip onto the next key. `TypingEngineTests` is unchanged and
 `TypingEngineSwipeTests` compares the effects of one touch with the setting on and off. Shift, 123, delete,
 space, return, emoji and globe never start a swipe, and neither does any page but letters. **Ending.** At the
 lift a path that comes back to its starting key and never went past 1.6 pitches (`SwipeDecoder.isTap`) types

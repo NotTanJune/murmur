@@ -66,7 +66,8 @@ public enum TypingEffect: Equatable, Sendable {
 /// landed, if that happens within `accentHoldDelay` of touch-down and the accent row has not
 /// opened. From then on its key never types, no pop-up or accent row shows, and the engine
 /// reports the path (`swipeUpdate`, `swipeEnded`). A touch that travels one pitch or less is
-/// exactly the touch it always was.
+/// exactly the touch it always was, but for a quick stroke that spells one of `neighbourWords`
+/// where a word may start.
 public struct TypingEngine: Sendable {
     // MARK: - Timings and constants
 
@@ -107,6 +108,11 @@ public struct TypingEngine: Sendable {
     /// the one it landed on, is typed. About a third of a key pitch: a tap's roll stays well
     /// under it, a slide to the next key goes well past it.
     public static let slideCommitDistance: CGFloat = 12
+    /// The everyday words made of two keys side by side. Their stroke never gets further than a key
+    /// pitch, which is what makes a touch a swipe, so "we" typed its e.
+    public static let neighbourWords: Set<String> = ["as", "we"]
+    /// How much of a key pitch such a stroke covers at least: well past a tap's roll.
+    public static let neighbourTravelPitches: CGFloat = 0.6
     /// Effective travel per cursor step, in points.
     public static let trackpadPointsPerCharacter: CGFloat = 7.5
     /// Travel per line, in points: about the line height of body text, so the cursor keeps pace
@@ -153,6 +159,8 @@ public struct TypingEngine: Sendable {
     /// setting, VoiceOver and the field (default off, in which case the engine behaves as it did
     /// before swipe typing). It is read once per touch, at touch-down.
     public var swipeEnabled = false
+    /// Whether the text ends where a new word may start. Set with `swipeEnabled`, for `neighbourWords`.
+    public var startsWord = false
     /// The shift state when the last `swipeEnded` was emitted, for the controller, which types
     /// the word after the engine has already moved on (a second finger that landed on shift
     /// changes `shift` in the same event). Caps lock uppercases the word, `on` capitalises it.
@@ -407,6 +415,8 @@ public struct TypingEngine: Sendable {
         /// Character: swipe typing was on when the finger landed on a letter of the letters
         /// page, so this touch may become a swipe. Only a candidate records its path.
         var swipeCandidate = false
+        /// A candidate that landed where a word may start: it may spell one of `neighbourWords`.
+        var mayNeighbour = false
         /// The finger has travelled past `swipeStartPitches` in time: this touch is a swipe.
         var isSwiping = false
         /// A candidate's points from touch-down, and the time of each. Empty for any other touch.
@@ -479,6 +489,7 @@ public struct TypingEngine: Sendable {
             touch.popup = page == .numberPad ? nil : frame.kind
             if swipeEnabled, page == .letters, letterPitch > 0 {
                 touch.swipeCandidate = true
+                touch.mayNeighbour = startsWord
                 touch.path = [point]
                 touch.times = [time]
             }
@@ -568,7 +579,7 @@ public struct TypingEngine: Sendable {
             if touch.isSwiping {
                 finishSwipe(touch, at: time, into: &out)
             } else {
-                finishCharacter(touch, bias: bias, into: &out)
+                finishCharacter(touch, at: time, bias: bias, into: &out)
             }
         case .space:
             if touch.trackpadActive {
@@ -756,9 +767,13 @@ public struct TypingEngine: Sendable {
     /// The lift of a character touch (or its rollover commit): the accent row's selection, or the
     /// character under the lift point.
     private mutating func finishCharacter(
-        _ touch: Touch, bias: [String: Double], into out: inout [TypingEffect]
+        _ touch: Touch, at time: TimeInterval, bias: [String: Double], into out: inout [TypingEffect]
     ) {
         if touch.popup != nil { out.append(.hidePopup) }
+        if spellsNeighbours(touch, at: time) {
+            finishSwipe(touch, at: time, into: &out)
+            return
+        }
         if let accents = touch.accents {
             if let selected = accents.selected {
                 // The key's own character is an ordinary tap of the key, for autocorrect.
@@ -802,6 +817,17 @@ public struct TypingEngine: Sendable {
                 touch.path[index].x - touch.path[index - 1].x, touch.path[index].y - touch.path[index - 1].y)
         }
         return travelled >= letterPitch
+    }
+
+    /// Whether a touch too short to be a swipe is the stroke of one of `neighbourWords`.
+    private func spellsNeighbours(_ touch: Touch, at time: TimeInterval) -> Bool {
+        guard touch.mayNeighbour, page == .letters, touch.accents == nil,
+            time - touch.downTime + Self.epsilon < Self.accentHoldDelay,
+            distance(touch.point, touch.start) >= Self.neighbourTravelPitches * letterPitch,
+            case .character(let first) = touch.origin.kind,
+            case .character(let last)? = HitTester.key(at: touch.point, frames: frames, bias: [:])?.kind
+        else { return false }
+        return Self.neighbourWords.contains(first + last)
     }
 
     /// The end of a swipe, by lift or by another finger landing. A path that lifts on its
@@ -851,7 +877,7 @@ public struct TypingEngine: Sendable {
                 // A second finger landed: the swipe ends here, before that finger is handled.
                 finishSwipe(touch, at: touch.times.last ?? touch.downTime, into: &out)
             } else {
-                finishCharacter(touch, bias: bias, into: &out)
+                finishCharacter(touch, at: touch.times.last ?? touch.downTime, bias: bias, into: &out)
             }
         case .space where !touch.trackpadActive:
             typeSpace(into: &out)

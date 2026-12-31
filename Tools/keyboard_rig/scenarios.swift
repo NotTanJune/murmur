@@ -38,6 +38,37 @@ import UIKit
             expect(h.text == meant, "typed '\(typed)' got '\(h.text)'")
         }
     }
+    /// Words of two keys side by side, swiped: the finger lands and lifts up to a fifth of a key off.
+    func neighbours() async {
+        func stroke(_ word: String, slip: Bool = false) async {
+            t.touch += 1; let id = t.touch, from = t.centre(word.first!), to = t.centre(word.last!)
+            func off() -> CGFloat { slip ? 0 : .random(in: -7...7, using: &t.random) }
+            let a = CGPoint(x: from.x + off(), y: from.y + off()), b = CGPoint(x: to.x + off() - (slip ? 4 : 0), y: to.y + off())
+            t.typing.handle(.began(id: id, point: a, time: t.uptime))
+            for i in 1...8 {
+                await sleep(0.012); let s = CGFloat(i) / 8
+                t.typing.handle(.moved(id: id, point: CGPoint(x: a.x + (b.x - a.x) * s, y: a.y + (b.y - a.y) * s), time: t.uptime))
+            }
+            await sleep(0.012); t.typing.handle(.ended(id: id, point: b, time: t.uptime)); await sleep(0.3 + lag)
+        }
+        for (lead, word) in [
+            ("", "we"), ("where are ", "we"), ("i think ", "we"), ("when can ", "we"), ("yes ", "we"), ("same ", "as"),
+            ("as soon ", "as"), ("not as good ", "as"), ("it works ", "as"),
+        ] {
+            for _ in 0..<3 {
+                await fresh(lead); await stroke(word)
+                expect(h.text.lowercased() == lead + word, "swiped '\(lead)<\(word)>' got '\(h.text)'")
+            }
+        }
+        // In a word the same stroke is a slip onto the next key.
+        for (typed, word) in [("th", "we"), ("w", "as")] {
+            await fresh(); await type(typed); await stroke(word, slip: true)
+            expect(h.text.lowercased() == typed + String(word.last!), "slid after '\(typed)' got '\(h.text)'")
+        }
+        // After a swipe the next word starts without a space of its own.
+        await fresh("i think "); await stroke("we"); await type("n")
+        expect(h.text.lowercased() == "i think we n", "typed on after a swipe: '\(h.text)'")
+    }
     func fresh(_ text: String = "", returnKey: UIReturnKeyType = .default) async {
         t.typing.keyboardDisappeared()
         (h.after, h.selection, h.rewrites) = ("", "", [])
@@ -290,6 +321,7 @@ import UIKit
         case "rewritten": await rewritten()
         case "drawnout": await drawnOut()
         case "short": await short()
+        case "neighbours": await neighbours()
         default: await anything()
         }
         print("SCENARIO \(name): \(tried) checks, \(failed) failed, \(revised) words changed by the next")

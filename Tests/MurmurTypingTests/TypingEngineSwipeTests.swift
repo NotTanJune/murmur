@@ -58,6 +58,38 @@ import Testing
 
     // MARK: - Starting a swipe
 
+    /// A stroke from one key's centre towards another's, `share` of the way, in `seconds`.
+    private func stroke(_ a: String, _ b: String, share: CGFloat = 1, seconds: Double = 0.12, startsWord: Bool = true)
+        -> [TypingEffect]
+    {
+        var engine = makeEngine()
+        engine.startsWord = startsWord
+        let (from, to) = (centre(letter(a), in: engine), centre(letter(b), in: engine))
+        func at(_ s: CGFloat) -> CGPoint { CGPoint(x: from.x + (to.x - from.x) * s * share, y: from.y) }
+        var effects = down(&engine, 1, from, 0)
+        for step in 1...6 { effects += move(&engine, 1, at(CGFloat(step) / 6), seconds * Double(step) / 6) }
+        return effects + up(&engine, 1, at(1), seconds)
+    }
+
+    @Test("\"we\" and \"as\" are one key apart and still swiped, where a word starts")
+    func neighbourWords() {
+        for (a, b) in [("w", "e"), ("a", "s")] {
+            let effects = stroke(a, b)
+            #expect(swipeEnds(effects).count == 1 && inserts(effects).isEmpty, "\(a)\(b)")
+            // Not quite there, but on the next key.
+            #expect(swipeEnds(stroke(a, b, share: 0.7)).count == 1, "\(a)\(b) short")
+        }
+    }
+
+    @Test("Any other slide to the next key types that key, as before")
+    func otherNeighbours() {
+        #expect(inserts(stroke("w", "e", startsWord: false)) == ["e"])
+        #expect(inserts(stroke("w", "e", seconds: 0.5)) == ["e"])
+        #expect(inserts(stroke("w", "e", share: 0.2)) == ["w"])
+        #expect(inserts(stroke("e", "w")) == ["w"])
+        #expect(inserts(stroke("d", "f", share: 0.95)) == ["f"])
+    }
+
     @Test("A path that curls back past its first key is a swipe, however late it gets away from it")
     func curledPath() {
         var engine = makeEngine()
