@@ -143,6 +143,17 @@ public final class TypingModel: Sendable {
         return flags & 0b10 != 0
     }
 
+    /// Calls `body` with every word's id and bytes, in order. The bytes are the mapped file's and
+    /// must not outlive the call.
+    func scanWords(_ body: (Int, UnsafeRawBufferPointer) -> Void) {
+        data.withUnsafeBytes { raw in
+            for id in 0..<wordCount {
+                let (start, end) = wordBounds(raw, id)
+                body(id, UnsafeRawBufferPointer(rebasing: raw[start..<end]))
+            }
+        }
+    }
+
     // MARK: - Prefixes
 
     /// Every id whose word starts with `prefix`, found by two binary searches. The range is the

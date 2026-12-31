@@ -45,8 +45,8 @@ import os
 /// the process survived.
 ///
 /// **Requests never queue up.** One prediction runs at a time on a background queue, and only the
-/// newest waiting request is kept, so a fast typist costs at most one pass per word and never
-/// waits for any of them. An answer comes back on the main actor through its request's `reply`.
+/// newest waiting request is kept with its alternates (at most three), so a fast typist costs a few
+/// passes per word at most and never waits for any of them. An answer comes back on the main actor through its request's `reply`.
 ///
 /// `state` goes to `KeyboardStatus` so the Setup tab shows what the phone does; `onChange` writes
 /// that file at every change of state.
@@ -115,6 +115,8 @@ final class SmartPredictions {
     private var markerArmedHere = false
     /// The newest boundary waiting for the model. Older ones are dropped unanswered.
     private var pending: Request?
+    /// Questions that go with the newest boundary, asked after it and dropped with it.
+    private var alternates: [Request] = []
     /// The reply of the prediction now running on `queue`.
     private var inFlight: Reply?
     private var isPredicting: Bool { inFlight != nil }
@@ -132,8 +134,14 @@ final class SmartPredictions {
     /// Returns at once; the answer, if one comes, arrives through `reply`. The caller
     /// reads the Smart predictions setting: it calls this with the setting on and `turnOff()`
     /// with it off.
-    func request(_ boundary: String, words: TypingModel, reply: @escaping Reply) {
+    ///
+    /// `alternates` are other texts to predict from once `boundary` is answered (what would follow
+    /// if the last word were another one). Each gets its own `reply`.
+    func request(
+        _ boundary: String, alternates others: [String] = [], words: TypingModel, reply: @escaping Reply
+    ) {
         let request = Request(boundary: boundary, reply: reply)
+        alternates = others.map { Request(boundary: $0, reply: reply) }
         wake()
         switch state {
         case .waiting, .lowMemory:
@@ -153,6 +161,7 @@ final class SmartPredictions {
         guard state != .off else { return }
         state = .off
         pending = nil
+        alternates = []
         release()
     }
 
@@ -257,15 +266,16 @@ final class SmartPredictions {
     }
 
     private func predictNext() {
-        guard state == .ready, !isPredicting, let request = pending else { return }
+        guard state == .ready, !isPredicting, let request = pending ?? alternates.first else { return }
         guard Self.availableMB >= Self.releaseBelowMB else {
             Self.log.info("language model released: \(Int(Self.availableMB), privacy: .public) MB left")
             pending = nil
+            alternates = []
             release()
             state = .lowMemory
             return
         }
-        pending = nil
+        if pending != nil { pending = nil } else { alternates.removeFirst() }
         inFlight = request.reply
         let boundary = request.boundary
         queue.async { [worker, weak self] in
@@ -298,6 +308,7 @@ final class SmartPredictions {
 
     private func fail() {
         pending = nil
+        alternates = []
         release()
         state = .failed
     }

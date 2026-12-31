@@ -329,6 +329,9 @@ struct SwipeFixture {
         // Lifts on another key.
         #expect(!fixture.decoder.isTap(path: [g, fixture.centre("h")]))
         #expect(!fixture.decoder.isTap(path: []))
+        // "was" with a sloppy end: back on the w, after a way no tap goes.
+        let (w, aKey, s) = (fixture.centre("w"), fixture.centre("a"), fixture.centre("s"))
+        #expect(!fixture.decoder.isTap(path: [w, aKey, s, w]))
     }
 
     // MARK: - Paths

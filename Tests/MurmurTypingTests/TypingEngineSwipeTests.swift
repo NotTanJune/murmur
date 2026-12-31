@@ -58,6 +58,40 @@ import Testing
 
     // MARK: - Starting a swipe
 
+    @Test("A path that curls back past its first key is a swipe, however late it gets away from it")
+    func curledPath() {
+        var engine = makeEngine()
+        let (t, h, e) = (centre(letter("t"), in: engine), centre(letter("h"), in: engine), centre(letter("e"), in: engine))
+        // Down on the t's right, a short way to the h and back over the start, then on to the e.
+        let start = CGPoint(x: (t.x + h.x) / 2, y: (t.y + h.y) / 2)
+        _ = down(&engine, 1, start, 0)
+        var effects: [TypingEffect] = []
+        let points = [h, start, t, e]
+        var last = start, time = 0.0
+        for point in points {
+            for step in 1...6 {
+                time += 0.018
+                let f = CGFloat(step) / 6
+                effects += move(&engine, 1, CGPoint(x: last.x + (point.x - last.x) * f, y: last.y + (point.y - last.y) * f), time)
+            }
+            last = point
+        }
+        effects += up(&engine, 1, e, time + 0.01)
+        #expect(swipeEnds(effects).count == 1)
+        #expect(inserts(effects).isEmpty)
+    }
+
+    @Test("A finger that rests on its key and slides off late is still the old touch")
+    func restedSlide() {
+        var engine = makeEngine()
+        let (g, k) = (centre(letter("g"), in: engine), centre(letter("k"), in: engine))
+        var effects = down(&engine, 1, g, 0)
+        for step in 1...20 { effects += move(&engine, 1, CGPoint(x: g.x + CGFloat(step % 2), y: g.y), Double(step) * 0.018) }
+        effects += move(&engine, 1, k, 0.40)
+        effects += up(&engine, 1, k, 0.42)
+        #expect(swipeEnds(effects).isEmpty)
+    }
+
     @Test("A letter touch that travels 1.2 pitches becomes a swipe and types nothing by itself")
     func travelBecomesSwipe() {
         var engine = makeEngine()
@@ -192,14 +226,14 @@ import Testing
     @Test("A key without accents that is held past 0.36 s before it travels is the old touch too")
     func lateTravelIsNotASwipe() {
         var engine = makeEngine()
-        let g = centre(letter("g"), in: engine)
-        let far = CGPoint(x: g.x + 1.2 * pitch(engine), y: g.y)
-        _ = down(&engine, 1, g, 0)
+        let f = centre(letter("f"), in: engine)
+        let far = CGPoint(x: f.x + 1.2 * pitch(engine), y: f.y)
+        _ = down(&engine, 1, f, 0)
         _ = tick(&engine, 0.4)
         let moved = move(&engine, 1, far, 0.5)
         #expect(swipeUpdates(moved).isEmpty)
         let ended = up(&engine, 1, far, 0.55)
-        #expect(inserts(ended) == ["h"])
+        #expect(inserts(ended) == ["g"])
         #expect(swipeEnds(ended).isEmpty)
     }
 

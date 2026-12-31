@@ -156,6 +156,75 @@ public enum SuggestionEngine {
         return [typed, fix] + completions.prefix(1)
     }
 
+    /// The strip's cells with the emoji the typed word names in the right cell, in place of the
+    /// second completion, as on the stock keyboard. After the space it stands beside the next
+    /// words, and a tap then adds it instead of replacing the word.
+    public static func placing(emoji: String, into suggestions: [Suggestion]) -> [Suggestion] {
+        guard let first = suggestions.first, first.kind == .typed || first.kind == .next else { return suggestions }
+        return suggestions.prefix(2) + [Suggestion(text: emoji, kind: .emoji)]
+    }
+
+    /// The strip with the owner's own habits in it. After a space, a word they have written after
+    /// the same words takes the centre when it is what they usually write there, and the right cell
+    /// when it is one of a few. Mid-word, a word they have written after the last word, or one of
+    /// their own that the list lacks, is offered as a completion. The rules for what the strip never
+    /// offers by itself, and for not writing the same pair again, hold here too, and a word that is
+    /// neither in the list (`isInList`) nor counted as the owner's is taken for a slip.
+    public static func personalising(
+        _ suggestions: [Suggestion], before text: String, personal: PersonalModel, day: Int,
+        capitalisesStarts: Bool = true, isInList: (String) -> Bool
+    ) -> [Suggestion] {
+        guard !personal.isEmpty, let kind = suggestions.first?.kind, kind == .typed || kind == .next else {
+            return suggestions
+        }
+        let context = Context(text)
+        let previous = context.isSentenceStart || context.previous == nil
+            ? [] : Array(recentWords(before: String(text.dropLast(context.partial.count))).suffix(2))
+        let followers = personal.next(after: previous, on: day)
+            .filter { isInList($0.word) || personal.isKnown($0.word, on: day) }
+        func has(_ word: String, in cells: [Suggestion]) -> Int? {
+            cells.firstIndex { $0.kind != .typed && fold($0.text) == word }
+        }
+
+        if kind == .next {
+            let recent = recentWords(before: text)
+            let written = Set(zip(recent, recent.dropFirst()).map { [$0, $1] })
+            let usable = followers.filter {
+                $0.count >= 1.5 && !neverVolunteered.contains($0.word) && $0.word != recent.last
+                    && !written.contains([recent.last ?? "", $0.word])
+            }
+            guard suggestions.count == 3, let best = usable.first else { return suggestions }
+            var cells = suggestions
+            let cell = Suggestion(text: matchCase(personal.spelling(of: best.word), to: ""), kind: .next)
+            let isUsual = best.share >= usualShare && best.count >= (best.depth == 2 ? 1.5 : 2.5)
+            if let index = has(best.word, in: cells) {
+                if isUsual { cells.swapAt(index, 1) }
+            } else if isUsual {
+                // The word that was in the centre keeps a cell; the least likely one goes.
+                cells = [cells[1], cell, cells[0]]
+            } else if best.share >= sometimesShare {
+                cells[2] = cell
+            }
+            return cells
+        }
+
+        let prefix = fold(context.partial)
+        guard prefix.count >= 1, suggestions[0].text == context.partial else { return suggestions }
+        var own: [String] = followers.filter { $0.count >= 1.5 && $0.word.count > prefix.count && $0.word.hasPrefix(prefix) }
+            .prefix(1).map(\.word)
+        if prefix.count >= 2 { own += personal.completions(of: prefix, on: day, limit: 1) }
+        guard let word = own.first(where: { !neverVolunteered.contains($0) }), has(word, in: suggestions) == nil else {
+            return suggestions
+        }
+        let cell = Suggestion(text: matchCase(personal.spelling(of: word), to: context.partial), kind: .completion)
+        return Array(suggestions.prefix(2)) + [cell]
+    }
+
+    /// The share of what the owner writes after the same words that makes a word their usual one,
+    /// and the least that gets it a cell.
+    static let usualShare = 0.5
+    static let sometimesShare = 0.15
+
     // MARK: - Ranking
 
     private static func complete(

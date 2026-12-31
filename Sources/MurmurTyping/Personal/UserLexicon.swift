@@ -83,6 +83,10 @@ public struct UserLexicon: Sendable, Equatable {
     /// neighbours toward a common word; protecting it costs nothing.
     private var protectedOnly: Set<String>
 
+    /// Nats for words of the list that the owner writes often (`PersonalModel.familiarity`), by
+    /// folded word. They are neither protected nor respelled.
+    public var familiar: [String: Double] = [:]
+
     public static let empty = UserLexicon()
 
     public init(dictionaryTerms: [String] = [], systemWords: [String] = [], keptWords: [String] = []) {

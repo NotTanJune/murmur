@@ -57,6 +57,7 @@ import Testing
         let fixture = try TypingFixture()
         var short = fixture.decoder.configuration
         short.twoEditMinTaps = 99
+        short.rescueMinTaps = 99
         let single = TapDecoder(model: fixture.model, frames: fixture.frames, configuration: short)
         let taps = fixture.taps("ucik", offsets: centred)
         #expect(single.decode(taps: taps, previous: fixture.model.id(of: "a")).top?.text != "quick")

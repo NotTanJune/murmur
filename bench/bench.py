@@ -66,7 +66,7 @@ def main():
         sys.exit(f"{HELPER} not found: S1-mini cleanup runs in the installed app's helper (make install)")
 
     runs = load_runs()
-    with_audio = [r for r in runs.values() if r.get("hasAudio") and recording(r["id"]).exists()]
+    with_audio = [r for r in runs.values() if r.get("hasAudio") and is_readable(recording(r["id"]))]
     with_audio.sort(key=lambda r: r["date"], reverse=True)
     labelled = [r for r in with_audio if r.get("label")]
     print(f"{len(with_audio)} recordings with audio, {len(labelled)} corrected")
@@ -113,6 +113,15 @@ def load_runs():
 
 def recording(run_id):
     return APP / "Recordings" / f"{run_id}.flac"
+
+
+def is_readable(path):
+    """Whether the file holds FLAC audio. A recording cut off before it was finished is an empty
+    header of 42 zero bytes, and it stopped the noisy pass (2026-12-30)."""
+    if not path.exists():
+        return False
+    with path.open("rb") as f:
+        return f.read(4) == b"fLaC"
 
 
 def run_pass(out, name, items, candidates, paced):

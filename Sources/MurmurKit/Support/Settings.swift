@@ -116,6 +116,41 @@ public enum SwipeTrailChoice: String, CaseIterable, Sendable {
     }
 }
 
+/// How readily the iPhone keyboard's autocorrect changes a word. The raw values are
+/// `MurmurTyping.AutocorrectLevel`'s, which holds what each level does; MurmurKit does not
+/// depend on MurmurTyping, so the keyboard maps one to the other by raw value.
+public enum AutocorrectStrength: String, CaseIterable, Sendable {
+    case off
+    case light
+    case normal
+    case strong
+    case max
+
+    public var displayName: String {
+        switch self {
+        case .off: "Off"
+        case .light: "Light"
+        case .normal: "Normal"
+        case .strong: "Strong"
+        case .max: "Max"
+        }
+    }
+
+    /// The active strengths shown as chips when autocorrect is on.
+    public static let activeCases: [AutocorrectStrength] = [.light, .normal, .strong, .max]
+
+    /// One line on what the level does, for the note under the choice.
+    public var summary: String {
+        switch self {
+        case .off: "Words stay as you type them."
+        case .light: "Fixes only clear slips."
+        case .normal: "Balanced fixes for everyday slips."
+        case .strong: "Fixes more slips on a smaller margin, including edited words."
+        case .max: "Corrects aggressively, closer to the stock keyboard."
+        }
+    }
+}
+
 /// How long the models stay in memory after the last dictation.
 public enum IdleUnload: String, CaseIterable, Sendable {
     case oneMinute
@@ -268,9 +303,20 @@ public final class Settings {
         didSet { persist(smartPredictions, Keys.smartPredictions) }
     }
 
+    /// Whether the iPhone keyboard learns the words and phrases its owner types and dictates. What it
+    /// learns stays on the phone. The Mac ignores it.
+    public var keyboardLearning: Bool {
+        didSet { persist(keyboardLearning, Keys.keyboardLearning) }
+    }
+
     /// The thickness of the swipe trail on the iPhone keyboard. The Mac ignores it.
     public var swipeTrail: SwipeTrailChoice {
         didSet { persist(swipeTrail.rawValue, Keys.swipeTrail) }
+    }
+
+    /// How readily the iPhone keyboard autocorrects. The Mac ignores it.
+    public var autocorrectStrength: AutocorrectStrength {
+        didSet { persist(autocorrectStrength.rawValue, Keys.autocorrectStrength) }
     }
 
     /// When Parakeet and Bark transcribe: as windows fill during the hold, or on release.
@@ -299,8 +345,10 @@ public final class Settings {
         static let hapticsEnabled = "hapticsEnabled"
         static let swipeTyping = "swipeTyping"
         static let swipeTrail = "swipeTrail"
+        static let autocorrectStrength = "autocorrectStrength"
         static let autoCapitalise = "autoCapitalise"
         static let smartPredictions = "smartPredictions"
+        static let keyboardLearning = "keyboardLearning"
         static let engine = "engine"
         /// Legacy: the old on/off for Apple Intelligence cleanup. Read once to migrate.
         static let smartCleanup = "smartCleanup"
@@ -329,8 +377,10 @@ public final class Settings {
         let hapticsEnabled: Bool
         let swipeTyping: Bool
         let swipeTrail: SwipeTrailChoice
+        let autocorrectStrength: AutocorrectStrength
         let autoCapitalise: Bool
         let smartPredictions: Bool
+        let keyboardLearning: Bool
         let appearance: AppearanceChoice
         let alwaysOpenMic: Bool
         let keepSystemInput: Bool
@@ -354,8 +404,11 @@ public final class Settings {
             hapticsEnabled = defaults.object(forKey: Keys.hapticsEnabled) as? Bool ?? true
             swipeTyping = defaults.object(forKey: Keys.swipeTyping) as? Bool ?? true
             swipeTrail = SwipeTrailChoice(rawValue: defaults.string(forKey: Keys.swipeTrail) ?? "") ?? .regular
+            autocorrectStrength =
+                AutocorrectStrength(rawValue: defaults.string(forKey: Keys.autocorrectStrength) ?? "") ?? .normal
             autoCapitalise = defaults.object(forKey: Keys.autoCapitalise) as? Bool ?? false
             smartPredictions = defaults.object(forKey: Keys.smartPredictions) as? Bool ?? true
+            keyboardLearning = defaults.object(forKey: Keys.keyboardLearning) as? Bool ?? true
             appearance = AppearanceChoice(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
             alwaysOpenMic = defaults.object(forKey: Keys.alwaysOpenMic) as? Bool ?? true
             keepSystemInput = defaults.object(forKey: Keys.keepSystemInput) as? Bool ?? true
@@ -389,8 +442,10 @@ public final class Settings {
         hapticsEnabled = values.hapticsEnabled
         swipeTyping = values.swipeTyping
         swipeTrail = values.swipeTrail
+        autocorrectStrength = values.autocorrectStrength
         autoCapitalise = values.autoCapitalise
         smartPredictions = values.smartPredictions
+        keyboardLearning = values.keyboardLearning
         appearance = values.appearance
         alwaysOpenMic = values.alwaysOpenMic
         keepSystemInput = values.keepSystemInput
@@ -419,8 +474,10 @@ public final class Settings {
         hapticsEnabled = values.hapticsEnabled
         swipeTyping = values.swipeTyping
         swipeTrail = values.swipeTrail
+        autocorrectStrength = values.autocorrectStrength
         autoCapitalise = values.autoCapitalise
         smartPredictions = values.smartPredictions
+        keyboardLearning = values.keyboardLearning
         appearance = values.appearance
         alwaysOpenMic = values.alwaysOpenMic
         keepSystemInput = values.keepSystemInput

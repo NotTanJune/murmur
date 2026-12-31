@@ -37,7 +37,7 @@ struct SettingsReloadTests {
 
         // Keys nobody wrote stay unwritten: the reload assigns without persisting.
         for key in ["soundEnabled", "alwaysOpenMic", "keepSystemInput", "idleUnload", "compareMode",
-                    "barkDecoder", "cleanupProfile", "pushToTalkKey", "hapticsEnabled", "swipeTyping", "swipeTrail", "autoCapitalise", "smartPredictions"] {
+                    "barkDecoder", "cleanupProfile", "pushToTalkKey", "hapticsEnabled", "swipeTyping", "swipeTrail", "autocorrectStrength", "autoCapitalise", "smartPredictions", "keyboardLearning"] {
             #expect(defaults.object(forKey: key) == nil, "\(key) was written back")
         }
         // The values written from outside are still what they were.
@@ -188,5 +188,31 @@ struct SettingsReloadTests {
         settings.reloadFromDefaults()
         #expect(settings.smartPredictions, "a removed key falls back to on")
         #expect(defaults.object(forKey: "smartPredictions") == nil, "the reload does not write back")
+    }
+
+    @MainActor
+    @Test("Autocorrect strength defaults to normal, persists, and reloads without writing back")
+    func autocorrectStrengthPersistsAndReloads() throws {
+        let name = "murmur-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = Settings(defaults: defaults)
+        #expect(settings.autocorrectStrength == .normal)
+        #expect(defaults.object(forKey: "autocorrectStrength") == nil, "the default is not written")
+
+        settings.autocorrectStrength = .strong
+        #expect(defaults.string(forKey: "autocorrectStrength") == "strong")
+        #expect(Settings(defaults: defaults).autocorrectStrength == .strong, "a new instance reads the stored value")
+
+        defaults.set("max", forKey: "autocorrectStrength")
+        settings.reloadFromDefaults()
+        #expect(settings.autocorrectStrength == .max)
+        defaults.set("off", forKey: "autocorrectStrength")
+        settings.reloadFromDefaults()
+        #expect(settings.autocorrectStrength == .off)
+        defaults.removeObject(forKey: "autocorrectStrength")
+        settings.reloadFromDefaults()
+        #expect(settings.autocorrectStrength == .normal, "a removed key falls back to normal")
+        #expect(defaults.object(forKey: "autocorrectStrength") == nil, "the reload does not write back")
     }
 }

@@ -54,7 +54,10 @@ import Testing
         #expect(WordAtCursor.ending(textBefore: "mail @teh") == nil)
         #expect(WordAtCursor.ending(textBefore: "tag #teh") == nil)
         #expect(WordAtCursor.ending(textBefore: "a/teh") == nil)
-        #expect(WordAtCursor.ending(textBefore: "well-teh") == nil)
+        #expect(WordAtCursor.ending(textBefore: "ls --teh") == nil)
+        // The second half of a compound, and a word after a mark whose space was left out, are words.
+        #expect(WordAtCursor.ending(textBefore: "well-teh")?.text == "teh")
+        #expect(WordAtCursor.ending(textBefore: "yes,teh")?.text == "teh")
         #expect(WordAtCursor.ending(textBefore: "3teh") == nil)
         #expect(WordAtCursor.ending(textBefore: "''") == nil)
     }
@@ -70,14 +73,14 @@ import Testing
         #expect(word.taps(matching: "Teh")?.count == 3)
         #expect(word.taps(matching: "teh") == nil)
         #expect(word.taps(matching: "Tehs") == nil)
-        #expect(word.isConsistent(with: "so Teh"))
-        #expect(!word.isConsistent(with: "so Tee"))
-        #expect(!word.isConsistent(with: "so Teh "))
+        #expect(word.caughtUp("so Teh") == "so Teh")
+        #expect(word.caughtUp("so Tee") == nil)
+        #expect(word.caughtUp("so Teh ") == nil)
 
         word.dropLast(1)
         #expect(word.typed == "Te")
         #expect(word.taps.count == 2)
-        #expect(word.isConsistent(with: "so Te"))
+        #expect(word.caughtUp("so Te") == "so Te")
         word.dropLast(9)
         #expect(word.isEmpty && word.typed.isEmpty)
         #expect(word.taps(matching: "") == nil)
@@ -120,14 +123,15 @@ import Testing
         #expect(right.replacement == nil)
         #expect(right.stripCorrection == nil)
 
-        // The host changed the word: the taps say "teh", the field says "tee".
+        // The host changed the word: the taps say "teh", the field says "tee", which is judged by its
+        // letters alone.
         let changed = try #require(
             corrector.evaluate(textBefore: "I saw tee", tracker: tracker(fixture, "teh"), field: .standard))
         #expect(changed.replacement == nil)
-        #expect(changed.decoding.candidates.isEmpty)
+        #expect(changed.decoding.typed == "tee")
     }
 
-    @Test("Without taps only the contraction rule fires: dont, im, and the sentence-start capital")
+    @Test("Without taps the letters stand in: contractions, the sentence-start capital, and a typo")
     func contractionsWithoutTaps() throws {
         let fixture = try TypingFixture()
         let corrector = autocorrector(fixture)
@@ -135,8 +139,7 @@ import Testing
         #expect(corrector.evaluate(textBefore: "I dont", tracker: none, field: .standard)?.replacement?.text == "don't")
         #expect(corrector.evaluate(textBefore: "well im", tracker: none, field: .standard)?.replacement?.text == "I'm")
         #expect(corrector.evaluate(textBefore: "Dont", tracker: none, field: .standard)?.replacement?.text == "Don't")
-        // A typo without taps stays: nothing says what was meant.
-        #expect(corrector.evaluate(textBefore: "I saw teh", tracker: none, field: .standard)?.replacement == nil)
+        #expect(corrector.evaluate(textBefore: "I saw teh", tracker: none, field: .standard)?.replacement?.text == "the")
         // The strip offers the contraction while the word is still being typed.
         #expect(corrector.evaluate(textBefore: "I dont", tracker: none, field: .standard)?.stripCorrection == "don't")
     }
@@ -274,5 +277,53 @@ import Testing
         #expect(cache.logOdds(tracker: none).count == 26)
         cache.noteText(before: "so th", followedByLetter: false, model: fixture.model)
         #expect(cache.logOdds(tracker: none).count == 26)
+    }
+
+    // MARK: - Autocorrect levels
+
+    @Test("Off leaves every word and contraction alone with reason turnedOff")
+    func levelOffLeavesEverythingAlone() throws {
+        let fixture = try TypingFixture()
+        var corrector = autocorrector(fixture)
+        corrector.setLevel(.off)
+
+        let typo = try #require(
+            corrector.evaluate(textBefore: "I saw teh", tracker: tracker(fixture, "teh"), field: .standard))
+        #expect(typo.decision == .keep(.turnedOff))
+        #expect(typo.decoding.candidates.isEmpty)
+
+        let contraction = try #require(
+            corrector.evaluate(textBefore: "I dont", tracker: tracker(fixture, "dont"), field: .standard))
+        #expect(contraction.decision == .keep(.turnedOff))
+    }
+
+    @Test("Neighbour slips like tk -> to fix at normal, and higher levels step down thresholds")
+    func levelsStepAggressiveness() throws {
+        let fixture = try TypingFixture()
+        var corrector = autocorrector(fixture)
+
+        // Neighbour-key slip "tk" -> "to" fixes at normal (even without a strong prior).
+        let tk = try #require(
+            corrector.evaluate(textBefore: "tk", tracker: tracker(fixture, "tk"), field: .standard))
+        #expect(tk.replacement?.text == "to")
+
+        // Each active level relaxes thresholds monotonically from light to max.
+        let active: [AutocorrectLevel] = [.light, .normal, .strong, .max]
+        for pair in zip(active, active.dropFirst()) {
+            #expect(pair.0.thresholds.unknownPosterior > pair.1.thresholds.unknownPosterior)
+            #expect(pair.0.thresholds.unknownRatio > pair.1.thresholds.unknownRatio)
+            #expect(pair.0.thresholds.knownPosterior > pair.1.thresholds.knownPosterior)
+            #expect(pair.0.configuration.substitutionPenalty > pair.1.configuration.substitutionPenalty)
+        }
+
+        // Every level also decodes words whose taps were lost (e.g. after editing an earlier word),
+        // keeping any matching suffix taps.
+        let none = WordTapTracker()
+        let partial = tracker(fixture, "h")
+        for level in active {
+            corrector.setLevel(level)
+            #expect(corrector.evaluate(textBefore: "I saw teh", tracker: none, field: .standard)?.replacement?.text == "the")
+            #expect(corrector.evaluate(textBefore: "I saw teh", tracker: partial, field: .standard)?.replacement?.text == "the")
+        }
     }
 }

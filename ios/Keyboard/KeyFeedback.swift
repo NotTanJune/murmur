@@ -1,5 +1,6 @@
 import MurmurDesign
 import MurmurKit
+import MurmurTyping
 import UIKit
 
 /// What every ordinary key does when a finger lands on it, as the stock iOS keyboard does: the
@@ -22,7 +23,13 @@ enum KeyFeedback {
         tap?.prepare()
     }
 
-    static func press() {
+    private static var pacer = KeyTapPacer()
+
+    /// `touchedAt` is when the finger landed (system uptime), for a key that knows: touches that waited
+    /// for a busy main thread make one tap and not a burst of late ones (`KeyTapPacer`).
+    static func press(touchedAt touch: TimeInterval? = nil) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard pacer.allows(touch: touch ?? now, now: now) else { return }
         UIDevice.current.playInputClick()
         guard Settings.shared.hapticsEnabled, let tap else { return }
         tap.impactOccurred(intensity: DS.Keyboard.keyTapStrength)

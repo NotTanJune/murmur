@@ -76,7 +76,6 @@ struct TypingFixture {
         let fixture = try TypingFixture()
         var refusing: [FieldTraits] = []
         refusing.append(FieldTraits(autocorrectionAllowed: false))
-        refusing.append(FieldTraits(spellCheckingAllowed: false))
         refusing.append(FieldTraits(isSecure: true))
         for kind in [FieldKeyboardKind.url, .email, .number, .phone] {
             refusing.append(FieldTraits(keyboardKind: kind))
@@ -84,6 +83,9 @@ struct TypingFixture {
         for field in refusing {
             #expect(fixture.decide(typed: "teh", field: field) == .keep(.fieldDisallows), "\(field)")
         }
+        // An app that turns off only the red underline still has its words corrected.
+        let plain = FieldTraits(spellCheckingAllowed: false)
+        #expect(replacementText(fixture.decide(typed: "teh", field: plain)) == "the")
         let search = FieldTraits(keyboardKind: .webSearch)
         #expect(replacementText(fixture.decide(typed: "teh", field: search)) == "the")
     }

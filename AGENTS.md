@@ -174,6 +174,22 @@ It is tuned for podcast sound, not recognition, and keeps babble because babble 
 Its licence (Desert Ant Labs Source-Available 1.0) is not GPL-compatible and its SDK checks
 in with `events.desertant.com` on every model load. Everything was deleted.
 
+**TinyASR** (`TelegramMessenger/TinyASR` at `c2e03f26`, Apache-2.0, 37 MB a model). Measured on
+2026-12-30 with `bench/` as `command` candidates over 112 readable recordings (37 corrected), S1-mini
+General. Typed word errors against the corrections, current (Bark Clean streaming) / `en-ru-uk` /
+`en-es-it-pt` / `en-es-it-pt` live: 3.92 / 4.89 / 6.03 / 5.06% clean, 2.25 / 4.89 / 6.03 / 5.09% paced,
+11.20 / 15.54 / 24.72 / 19.41% at 5 dB babble plus pink noise. It hears more dictionary terms before the
+dictionary runs (32 of 78 against 17) and returned nothing for "Okay.", "Yeah." and one more. Speed is no
+reason to switch: whole clips decode at 0.03 to 0.04 of their length on the CPU, live at 0.35, and live
+finishes a median 142 ms after the last audio before any cleanup (8 recordings, one core busy with another
+job). Its size is the only draw, for a phone where Bark does not fit. Not adopted; nothing is in the app.
+
+**Preemptive Prompter** (`ecogpt/preemptive-prompter` at `37c6ef73`, 1.1 M parameters). Read on 2026-12-31, not
+run. It scores how likely a draft is to be sent soon, so an app can start its answer early; it does not choose
+or correct words. Its own replay catches 25 of 25 drafts ending in "?" and 0 of 25 without punctuation, and its
+licence is noncommercial, which GPL-3.0 code cannot take in. Murmur already works ahead at a pause
+(`OverlapWindowRecognizer.anticipate`).
+
 **Apple's sentence embedding for emoji search** (`NLEmbedding.sentenceEmbedding(for: .english)`,
 blended under the keyword ranker, with a cached table of one vector per emoji). Measured on
 2026-11-26 on the Mac: over 51 in-sample queries the first five held an accepted emoji 94% of the
@@ -703,8 +719,10 @@ and 10 pt continuous corners. The punctuation page's seven keys
 (`@ . , ? ! ' -`) are the stock letter width (`characterKeyWidth`, 33 pt, shrinking to fit a
 375 pt phone), between shift at the leading edge and delete at the trailing one, as in the stock
 keyboard's bottom letter row, so the gaps either side match it (six keys left 26 pt gaps); the digit and symbol pages fill
-the row. Return shows the `return.left` glyph for a plain new line and a word ("send", "go") only
-when the field names a job. Light mode uses white keys, which is inferred, not measured.
+the row. Return shows the `return.left` glyph for a plain new line and a symbol when the field names
+a job (`KeyPlaneView.returnSymbols`: arrow up for send, arrow right for go, a magnifying glass for
+search, a check for done), on the stock blue key (`prominentUIKey`); next is a grey key with a chevron.
+Compared with Apple's keyboard on the owner's iPhone on 2026-12-30. Light mode uses white keys, which is inferred, not measured.
 
 **Geometry is measured from the owner's screenshots (iPhone 15 Pro, 393 pt, 2026-11-25).** Stock
 keycaps are 43 pt tall on a 54 pt row pitch (11 pt between rows), 32.7 pt wide with 6 pt gaps;
@@ -766,7 +784,7 @@ tapped in its lowest 12 pt within 0.35 s of a key types a letter instead, which 
 pure. **Precedence.** A touch that lands on a letter of the letters page while `swipeEnabled` is
 set is a candidate; the controller sets the flag at touch-down only, so a touch keeps the answer it
 was born with. A candidate becomes a swipe at the first move that has carried it more than one key
-pitch (q to w across) from where it landed, provided that move is within 0.36 s of touch-down
+pitch (q to w across) from where it landed, provided that move is within 0.36 s of touch-down, or the finger had moved more than a pitch in all by then ("the" curls back past its t),
 (`accentHoldDelay`) and no accent row has opened. From then on its key never types, its pop-up is
 hidden, no accent row can open however long it dwells, and every move emits `swipeUpdate(path)`
 with the whole path so far. Any touch that stays within one pitch, or travels later than 0.36 s,
@@ -795,8 +813,9 @@ the next swipe types it, a typed letter types it first, and the space key, `, . 
 /` and the rest sit against the word, so there is no space to take back. A delete after a swipe
 removes one character, like any other delete, and ends the offer: the first version took the
 whole word and its space, and the owner asked for a backspace per character (2026-11-25).
-The strip then shows up to three other readings (best in the centre), and a tap swaps the word
-for one, offering the old word back. Any other edit, or a field that no longer ends with the word,
+The strip then keeps the typed word in the centre, on the pill, with the best other reading on either
+side (until 2026-12-31 the best *other* one was in the centre, and the owner read that as the keyboard
+knowing the word and not typing it); a tap on a side swaps the word, a tap on the centre keeps it for good. Any other edit, or a field that no longer ends with the word,
 drops the offer. A swipe resets the word-tap tracker; while its own offer stands the strip shows no revert chip, and `CorrectionHistory` keeps its entries. **Where it is off:** the
 setting `Settings.swipeTyping` (Settings tab, default on), VoiceOver running, a secure, number or
 phone field, a word model that has not loaded, and any page but letters. It was also off wherever
@@ -1030,7 +1049,8 @@ measured. Unverified on a device.
 
 **Text replacement and revert** (2026-11-26; unverified on a device). The system's Settings text
 replacements arrive in `UILexicon` as (userInput, documentText) pairs through
-`requestSupplementaryLexicon`. `TextReplacements` expands a matching trailing token on space in
+`requestSupplementaryLexicon`. `TextReplacements` expands a matching trailing token on space, return
+or a closing mark in
 prose fields (not secure, default or web search keyboards), before autocorrect looks at the
 word; shortcuts are protected system words, so autocorrect never changes them, and phrases are
 not. While the shortcut is typed the strip shows the phrase in the centre, with the pill. The
@@ -1171,12 +1191,148 @@ follows the field's keyboard type, as the stock keyboard's does (`KeyboardLayout
 `TypingEngine.setField`): an email field has the space bar, `@` and `.`; a web address field has
 `.`, `/` and `.com` and no space bar; a web search has the space bar and `.`; a number field opens
 on the number page. `.com` keeps its case under shift, darkens when pressed and has no pop-up.
-Unverified on a device. **Open gaps:** `enablesReturnKeyAutomatically` is not honoured (the
-return key should dim in an empty field that asks for it; `hasText` is not reliable in every
-host, and a wrong answer is a dead return key), and there is no `didReceiveMemoryWarning`
+Unverified on a device. **Open gap:** there is no `didReceiveMemoryWarning`
 handling (the word model is memory-mapped and Bark is deliberately kept, so there is little to
 release). The keyboard is iPhone only (`TARGETED_DEVICE_FAMILY = 1`),
 so iPad's floating and regular widths do not apply.
+
+**Small stock behaviours** (2026-12-30; built and tested on the Mac, unverified on a device).
+
+- **Long press.** The characters and their order are Apple's US English tables on macOS 27
+  (`TypingEngine.alternates(for:field:regions:)`). `TypingEngine.AccentRow` is the one source of the
+  cells for drawing and choosing, laid out as the stock keyboard's on the owner's iPhone: the key's own
+  character stays over the key, the accents that do not fit towards the farther edge go on the other
+  side, and a long set (`a`) takes two lines. Entry 0 is the key itself and stays chosen until the
+  finger moves `accentSlop`, so a press held too long still types the key.
+- **Web endings.** `.com .org .edu`, two endings from the phone's region and languages, then `.net`:
+  on `.com` in an address field, on `.` in an email or web search field, where a plain hold types
+  `.com`. An address field has no space bar, so holding its `.` or `/` is the cursor trackpad. All
+  three were seen on the stock keyboard.
+- **Back to letters.** After something typed on the numbers or symbols page, a space or a return goes
+  back; an apostrophe always does. A finger already down for the next character moves to the letters
+  with the page, and its pop-up with it.
+- **Trackpad.** It forgives 10 pt of roll before the hold. Vertical movement moves by lines
+  (`CursorLines`): a line break is exact, a wrapped paragraph is estimated from the keyboard's width
+  because an extension cannot see the host's wrapping. A line move keeps the cursor's place across
+  the line (letter widths at 17 pt, `goal` through short lines), not its count of characters, as the
+  stock cursor does: from under "four fiv" it goes up to "one tw". Only mostly vertical movement counts, or a
+  sideways sweep's arc would jump lines. `TrackpadCursor` reads the text once per hold, because the
+  host's context is stale for about 0.1 s after a move, and steps over whole emoji.
+- **Return.** It ends the word as a space does: a pending correction and a text replacement apply, and
+  closing marks expand replacements too. Where the field sets `enablesReturnKeyAutomatically` the key
+  is dimmed and does nothing while the field is empty. `ReturnKeyGate` keeps it live after typing
+  until the host reports a change, and for good in a host that never reports text: a wrong answer
+  there is a dead return key.
+- **Selected text.** The first `deleteBackward` takes the selection, so every rule that deletes back
+  from the cursor checks `hasSelection` first. A mark typed over a selection only replaces it.
+- **Fields.** `.twitter` has `@` and `#` beside the space bar, `.numbersAndPunctuation` opens on the
+  numbers page. A field's `keyboardAppearance` is not read: overriding the style on the root view was
+  taken out with the white-keys fix below, so the keys follow the trait collection iOS hands over.
+- **Emoji in the strip.** A typed word that names an emoji offers it in the right cell (`EmojiWord`:
+  one-word CLDR names less ambiguous ones, plus a short list), unless a correction is pending. Mid-word
+  a tap swaps the word for the emoji; just after the word's space it adds the emoji beside it.
+
+**Autocorrect reads the sentence and does not give up** (2026-12-30; tested on the Mac, unverified on a
+device). The owner asked for real but wrong words to be fixed, for the previous word to be looked at
+again, and for long or jumbled words to be tried.
+
+- **The word before.** `Autocorrector.revise` (`SentenceCorrection.swift`) weighs the last finished word
+  again once the next one is known, with the language model's answers for each reading. It never goes
+  back more than one word. `WordContext` lists the words written for one another ("their", "there").
+- **No word at all.** `WordRescue` compares the whole run of taps with every word of the list when the
+  beam search in `TapDecoder` finds nothing.
+- **`WordTapTracker` knows the text.** A host reports an edit late, and a fast typist's next key is
+  already in by then, which is one reason autocorrect seemed to fire at random. The tracker keeps the
+  last 16 whole states of the text before the cursor; a report equal to one of them is late and the
+  newest state stands for it, and after `hostLag` (0.3 s) without an edit the host is believed
+  (`resync`). **Compare whole states only.** The first version guessed from the letters alone, and
+  deleting back into "away" and typing "ay" again gave "awa". Every path that inserts or deletes text
+  must tell the tracker (`settle`, `insert`, `dropLast`, `reset`), and **every change of a word goes
+  through `TypingController.replaceEnd`**, which tells it of each deleted letter: an app may report them one
+  by one, and a report of a change half made that the tracker does not know reads as the app's own edit. A
+  letter typed after a corrected swipe then joined the word ("to then", 13 of 37 in the rig, 2026-12-31).
+- **A field's identity says little** (`checkField`, 2026-12-31). iOS can report no `documentIdentifier`
+  while the text changes, and gives the same field a new one when the keyboard comes up again. Both read
+  as a new field and threw away the word being typed: with an identity that goes missing now and then, 0
+  of 15 slips were fixed, and 14 of 15 since. A new identity over the text the keyboard just left is the
+  same field; over an empty one it is another field, because every message starts empty (a search query was
+  learned when the focus moved to an empty message). That this is what the owner's phone did is inferred, not observed.
+- **Read the host's text through `contextBefore`.** Web editors report no-break spaces, and one that does so
+  everywhere had nothing corrected (0 of 14).
+- **Only a word typed by hand is corrected as it ends** (`isTouched`). A word that was dictated, pasted,
+  tapped in the strip or already there stays as it is; tapping the word in quotes keeps it for the
+  field. `ChatWords` lists slang, abbreviations and developer words that are never changed. A letter
+  three times where a common word has two ("neeed") is a slip; the list also holds "shh", "goo" and "byee",
+  hence `ChatWords.commonFloor`.
+- **A swiped word is read in its sentence and can still change** (`SwipeReading.swift`, 2026-12-31). Until
+  then it was final as typed and read with one word of context. The lift ranks all 36 readings with the
+  language model's answer (`rankSwipe`), and the next word, swiped or typed, may put another reading in its
+  place (`revise`). Over 1,769 simulated swipes 93.8% come out right, 83.2% before. A reading chosen in the
+  strip is final.
+- **Short words lean on the sentence** (2026-12-31). The word list holds nearly every pair of letters, so "se"
+  for "we" was a word and stayed. Where the language model has answered, a neighbour hit in a word of up to
+  three letters costs less (`shortSubstitutionPenalty`), a rare short entry needs less to lose
+  (`rareShortMargin`), and a short chat word yields to a neighbour the sentence expects (`chatFloor`: "coming
+  yo" is "to", "yo what" stays). A real word loses a letter only on twice the evidence ("hit" became "it").
+  Two-letter slips right: 83.2% before, 91.8% after; three letters 91.7 and 97.0%. Sweep with `MODE=short` in
+  the rig; `Tools/keyboard_rig/right.txt` holds sentences, many of them Hinglish, that must stay as typed.
+  At the first word of a message there is no sentence, and "ky" stays.
+- **The swipe preview and the word typed** differ when the finger went on after the last decode. The end of the
+  path is now read too. Typing the previewed word instead was measured and is worse: where they differ the
+  final reading is right 38 times and the preview 6.
+- **Nothing slow at the space** (2026-12-31). The word end is decided on the main thread, and a badly jumbled
+  word held it for up to 32 ms on a Mac; the touches that waited were felt as a burst of late haptics. The word
+  is now decoded in the background as each letter lands and at each answer of the language model
+  (`prepareWordEnd`, `Autocorrector.wordEnd`), and the space finds the reading in `DecodeMemo`, or waits for the
+  rest of one under way: 2.2 ms at most over the same text. `run.py --stalls` measures it, alone on a quiet Mac.
+  `KeyTapPacer` also turns touches that waited into one click and tap. How long the phone stalled was not measured.
+- **Not covered:** the last word of a message sent with the app's own button (no key ends it, and the text
+  is gone when the host reports), and fields that turn autocorrection off, as some mail apps do.
+- **White keys after an app switch.** Key layers hold plain colours. iOS draws both styles for the app
+  switcher, and the change back can pass while the keyboard is off screen, so
+  `KeyPlaneView.syncAppearance` compares the drawn style with the current one at every occasion. The
+  cause is inferred, not traced.
+
+**Check the controller, not a copy of it.** `make keyboard-check` (about a minute) runs the real
+`TypingController` on this Mac, built for Mac Catalyst with the shipped models, against a simulated app that
+reports late, in part, with odd spaces or without an identity (`Tools/keyboard_rig`). Two rounds of fixes
+passed every unit test and changed nothing on the phone, because the unit tests cover the pure types and
+the faults were in the controller. Run it after any change to `ios/Keyboard/TypingController.swift`, and
+add the app's behaviour to `CHECKS` when a new one is found. `scenarios.swift` holds exact sequences that
+were faults once (typing on after a corrected swipe, changing fields, learned counts) and random ones in which
+an edit may touch only the last two words.
+
+**The keyboard learns from its owner, on the phone only** (2026-12-30; tested on the Mac, unverified on a
+device). `PersonalModel` (`Sources/MurmurTyping/Personal`) is pure: word counts, what follows one or two
+words, spellings, and the words the owner put back. `TypingLearner` (`ios/Keyboard`) owns the one copy per
+process and its file, `typing-learned.json` in the shared folder, read and written off the main thread. No
+sentence is stored and Murmur sends it nowhere; the phone's own backup includes the file.
+
+- **What counts as a word.** A word the list lacks is protected once it was written about four times on two
+  different days, or put back after a correction and left there until it ended (`pendingKeep`). Counts fade
+  with a 45-day half-life, and a kept word goes after about five months unused. Do not loosen the two days:
+  one slip typed twice in a message must not become a word. The strip's quoted cell only counts, because it
+  is there at every letter and a mis-tap on it would keep "tomo". The strip offers no word that is neither
+  in the list nor known.
+- **What is counted.** Only a word typed or swiped just now (`countsWord`, asked before `settle`), once, at
+  its end; one the keyboard changes afterwards is taken back (`takeBack`). A message sent with the app's own
+  button is caught when the host empties the field, only in hosts that have reported text.
+- **What it changes.** Own words join `UserLexicon`, so both decoders can read them; words of the list that
+  the owner uses often get a bonus of at most 0.7 nats (`familiar`). **Words written for one another get
+  none** (`MixedUpWords`): a lean on "their" would have to be outweighed by the sentence, and at 1.5 nats
+  "their" stayed where "there" was meant.
+- **Where it never reads.** `TypingLearningPolicy`: password, address, search (also a plain keyboard with a
+  Search key) and number fields, fields without autocorrection, and fields that set `textContentType`.
+- **Dictations** are counted as they are typed, by the rules of the field they go into, and not from the run
+  log: the log does not say which field it was, and it keeps what was dictated while learning was off.
+- **Limits.** 5,000 words, 20 followers under a context, 20,000 pairs. Without the last two, a simulated
+  300,000 words took 48 MB in the extension.
+- **The starting counts** are `ios/TypingLM/learned-seed.json`, made by `make ios-seed` from this Mac's run
+  log. It is the owner's vocabulary, so it is git-ignored and **must never be committed**.
+- **Erasing** is a date in the shared defaults, not only a deleted file: a running keyboard holds the counts
+  in memory and would write them back. It compares the date at each appearance, also with learning off.
+- **Measured** on the Mac: taught 90 dictations, the next word of the 23 newer ones is among the three
+  offered 31.6% of the time against 28.6% (`MURMUR_LEARN_EVAL`, 1,369 words).
 
 **The talk key is Liquid Glass tinted brown.** The flat `DS.Color.hud` capsule blended into the
 keyboard's backdrop, so the key is now `glassEffect(.regular.tint(DS.Keyboard.talkGlassTint), in:
@@ -1221,11 +1377,27 @@ longer carry them. On the owner's phone Bark's first load after an install took 
 
 ```bash
 make ios-project   # XcodeGen: ios/Murmur.xcodeproj and the two Info.plists
+make keyboard-check  # the real keyboard controller on this Mac against a simulated app, a minute
 make ios-build     # unsigned, generic/platform=iOS, both targets, no simulator
 make ios-install   # Release, signed with ios/Local.xcconfig, installed on the first physical iPhone
+make ios-publish   # the same Release build on a private install page, for a phone away from this Mac
 ```
 
 **Right after an install the keyboard can come up stock or empty.** Traced on 2026-11-26 with a temporary lifecycle log: while the keyboard that was on screen during `make ios-install` stays up, choosing Murmur (globe or list) launches nothing (no `viewDidLoad`, no crash or jetsam report), so iOS shows the stock keyboard or leaves the space empty. Dismissing the keyboard and raising it again starts Murmur, which laid out at 393 x 257 and appeared 0.18 s after `viewDidLoad`. No Murmur code runs in that window, so nothing in the keyboard can fix it; after an install, dismiss and raise the keyboard once.
+
+`ios-publish` (2026-12-30, `Tools/ios_publish.py`) needs no phone nearby: it packs the signed build and
+serves an install page over Tailscale (tailnet only, port 8443), and the owner taps Install in Safari.
+The Mac must be awake, and after a restart it has to be run again. The development profile that lists
+the phone is enough; no TestFlight and no upload.
+
+**Check which build is on the phone before believing a report about it.** `ios-install` and `ios-publish` give
+each build its own number (`CURRENT_PROJECT_VERSION`, date and time), and `xcrun devicectl device info apps
+--device <id> --bundle-id ai.pivotstudio.murmur.ios` prints the installed one. Until 2026-12-31 every build
+was "1". On that day the phone had downloaded two builds from the install page and neither was installed: the
+app's bundle folder was the one from before both, and the learned-words file of the newer builds did not exist.
+Why iOS did not install them is not known. The day before, downloads had broken off at least five times and
+started again from nothing, because the server knew no ranges; it does now. Crash reports come off the phone
+with `--domain-type systemCrashLogs`; look there first too.
 
 `ios-build` (Debug) is the check an agent runs; `ios-install` builds Release and installs from
 `Release-iphoneos`. **Run `ios-install` only when the user asks.** It
@@ -1247,8 +1419,8 @@ iPhone icon, which lives at `ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.
 3. **Notarization.** The app is signed with a Developer ID but not notarized for
    distribution.
 4. **Automatic profiles.** The cleanup profile is chosen by hand, not from the focused app.
-5. **The rest of the iPhone keyboard's plan** (`plans/001-keyboard-v2.md`): learning from the
-   owner's typing, edits to dictated text as training labels, and a transformer language model.
+5. **The rest of the iPhone keyboard's plan** (`plans/001-keyboard-v2.md`): edits to dictated text as
+   training labels.
 
 ## Murmur streaming options and verification
 

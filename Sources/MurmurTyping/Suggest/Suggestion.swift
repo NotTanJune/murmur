@@ -12,6 +12,8 @@ public struct Suggestion: Hashable, Sendable {
         case next
         /// A spelling fix for the typed word. Milestone 5 produces these; Milestone 4 never does.
         case correction
+        /// The emoji the typed word names ("pizza"). A tap puts it in the word's place.
+        case emoji
     }
 
     /// The whole word, ready to type: cased to match the typed word, with a straight apostrophe.

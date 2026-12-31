@@ -38,7 +38,7 @@ find-identity = $(shell security find-identity -v -p codesigning 2>/dev/null \
                   | grep "$(1)" | head -1 | sed -E 's/.*"(.*)".*/\1/')
 SIGN_ID := $(or $(call find-identity,Developer ID Application),$(call find-identity,Apple Development),-)
 
-.PHONY: all build xcbuild test app run install clean icon bench emoji ios-project ios-build ios-install
+.PHONY: all build xcbuild test app run install clean icon bench emoji keyboard-check ios-project ios-build ios-install ios-publish ios-seed
 
 all: app
 
@@ -145,6 +145,10 @@ ios-project:
 	mkdir -p ios/Murmur.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
 	cp Package.resolved ios/Murmur.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
+# The keyboard's real controller on this Mac, against a simulated app (Tools/keyboard_rig/run.py).
+keyboard-check:
+	python3 Tools/keyboard_rig/run.py
+
 ios-build: ios-project
 	nice -n 10 xcodebuild build -project ios/Murmur.xcodeproj -scheme MurmurPhone \
 		-destination 'generic/platform=iOS' -derivedDataPath "$(IOS_DD)" -jobs 4 \
@@ -153,6 +157,9 @@ ios-build: ios-project
 # Signed with the team in ios/Local.xcconfig, then installed on the first physical iPhone
 # `devicectl` lists. Needs the phone unlocked and trusted. A Release build: it is what the user
 # runs every day, so it has optimisation on and no debug-only assertions or testability.
+# Every build for the phone has its own number, so `devicectl device info apps` says which one is
+# installed. They were all "1", and a phone that never took the new build looked up to date.
+IOS_BUILD := $(shell date +%Y%m%d.%H%M)
 ios-install: ios-project
 	@set -e; \
 	mkdir -p "$(STAGE)"; \
@@ -161,6 +168,21 @@ ios-install: ios-project
 	test -n "$$udid" || { echo "no physical iPhone found by devicectl"; exit 1; }; \
 	echo "installing on $$udid"; \
 	nice -n 10 xcodebuild build -project ios/Murmur.xcodeproj -scheme MurmurPhone \
-		-destination "id=$$udid" -configuration Release -derivedDataPath "$(IOS_DD)" -jobs 4 \
+		-destination "id=$$udid" -configuration Release -derivedDataPath "$(IOS_DD)" -jobs 4 CURRENT_PROJECT_VERSION=$(IOS_BUILD) \
 		-skipMacroValidation -skipPackagePluginValidation -allowProvisioningUpdates; \
 	xcrun devicectl device install app --device "$$udid" "$(IOS_DD)/Build/Products/Release-iphoneos/MurmurPhone.app"
+
+# The same Release build on a private install page, for a phone that is not on this Mac's network
+# (Tools/ios_publish.py). Reached only through the owner's Tailscale.
+# Starting counts for the keyboard's learning, from this Mac's dictation history: words and counts, no
+# sentences. The file is git-ignored and goes into the owner's own build only.
+ios-seed:
+	MURMUR_SEED_FROM="$(HOME)/Library/Application Support/Murmur/runs.jsonl" \
+	MURMUR_SEED_OUT="$(CURDIR)/ios/TypingLM/learned-seed.json" \
+	nice -n 10 swift test --scratch-path "$(SCRATCH)" -j 4 --filter PersonalModelTests/writeSeed
+
+ios-publish: ios-project
+	nice -n 10 xcodebuild build -project ios/Murmur.xcodeproj -scheme MurmurPhone \
+		-destination 'generic/platform=iOS' -configuration Release -derivedDataPath "$(IOS_DD)" -jobs 4 CURRENT_PROJECT_VERSION=$(IOS_BUILD) \
+		-skipMacroValidation -skipPackagePluginValidation -allowProvisioningUpdates
+	python3 Tools/ios_publish.py "$(IOS_DD)/Build/Products/Release-iphoneos/MurmurPhone.app"

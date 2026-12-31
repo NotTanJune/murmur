@@ -71,14 +71,15 @@ import Testing
         #expect(SwipeOffer(readings: ["hello"]).alternatives.isEmpty)
     }
 
-    @Test("The strip puts the best other reading in the centre and the runner-up on the left")
+    @Test("The strip keeps the typed word in the centre, with the best other readings beside it")
     func stripCells() {
         func cells(_ readings: [String]) -> [String] {
             SwipeInsertion.stripCells(for: SwipeOffer(readings: readings)).map(\.text)
         }
-        #expect(cells(["a", "b", "c", "d"]) == ["c", "b", "d"])
-        #expect(cells(["a", "b", "c"]) == ["c", "b"])
-        #expect(cells(["a", "b"]) == ["b"])
+        #expect(cells(["a", "b", "c", "d"]) == ["b", "a", "c"])
+        #expect(cells(["a", "b", "c"]) == ["b", "a", "c"])
+        #expect(cells(["a", "b"]) == ["b", "a"])
+        #expect(SwipeInsertion.stripCells(for: SwipeOffer(readings: ["a", "b", "c"], index: 1)).map(\.text) == ["a", "b", "c"])
         #expect(cells(["a"]).isEmpty)
     }
 

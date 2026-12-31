@@ -28,6 +28,27 @@ public enum FieldKeyboardKind: Hashable, Sendable {
     case decimal
     case phone
     case webSearch
+    /// A field for posts (`UIKeyboardType.twitter`): prose, with `@` and `#` beside the space bar.
+    case social
+    /// `UIKeyboardType.numbersAndPunctuation`: an ordinary field that opens on the numbers page.
+    case numbersAndPunctuation
+
+    /// A field that takes ordinary writing: not an address, a number or a phone field.
+    public var isProse: Bool {
+        switch self {
+        case .default, .webSearch, .social, .numbersAndPunctuation: true
+        case .url, .email, .number, .decimal, .phone: false
+        }
+    }
+
+    /// The page the keyboard opens on.
+    public var startPage: Page {
+        switch self {
+        case .number, .decimal: .numberPad
+        case .numbersAndPunctuation: .numbers
+        case .default, .url, .email, .phone, .webSearch, .social: .letters
+        }
+    }
 }
 
 /// What the host field says about itself. The controller builds one from the text document
@@ -49,6 +70,8 @@ public struct FieldTraits: Hashable, Sendable {
     /// A word for the return key when the field names a job ("send", "go"), nil for a plain
     /// new line, which shows the `return.left` glyph.
     public var returnKeyTitle: String?
+    /// The app says what the field holds (`textContentType`): a name, a code, an address, a card.
+    public var namesItsContent: Bool
 
     public init(
         autocorrectionAllowed: Bool = true,
@@ -58,8 +81,10 @@ public struct FieldTraits: Hashable, Sendable {
         autocapitalization: AutocapMode = .sentences,
         smartQuotes: Bool = true,
         smartDashes: Bool = true,
-        returnKeyTitle: String? = nil
+        returnKeyTitle: String? = nil,
+        namesItsContent: Bool = false
     ) {
+        self.namesItsContent = namesItsContent
         self.autocorrectionAllowed = autocorrectionAllowed
         self.spellCheckingAllowed = spellCheckingAllowed
         self.isSecure = isSecure

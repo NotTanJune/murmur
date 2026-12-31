@@ -66,7 +66,8 @@ public struct KeyboardLayout: Sendable {
     /// numbers (`123`) on letters, which is why the caller names its target. Between the emoji key
     /// and return the stock keyboard puts what the field needs most: the space bar; for an email
     /// address the space bar, `@` and `.`; for a web address `.`, `/` and `.com` with no space
-    /// bar, because an address has no spaces; for a web search the space bar and `.`.
+    /// bar, because an address has no spaces; for a web search the space bar and `.`; for a post the
+    /// space bar, `@` and `#`.
     private static func bottomRow(
         switching target: Page, showsGlobe: Bool, field: FieldKeyboardKind = .default
     ) -> [KeyKind] {
@@ -77,7 +78,8 @@ public struct KeyboardLayout: Sendable {
         case .email: row.append(contentsOf: [.space] + characters("@ ."))
         case .url: row.append(contentsOf: characters(". / .com"))
         case .webSearch: row.append(contentsOf: [.space] + characters("."))
-        case .default, .number, .decimal, .phone: row.append(.space)
+        case .social: row.append(contentsOf: [.space] + characters("@ #"))
+        case .default, .number, .decimal, .phone, .numbersAndPunctuation: row.append(.space)
         }
         row.append(.return)
         return row

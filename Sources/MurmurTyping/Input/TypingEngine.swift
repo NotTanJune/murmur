@@ -24,6 +24,9 @@ public enum TypingEffect: Equatable, Sendable {
     case deleteWordBackward
     /// Move the cursor by this many UTF-16 units (negative is left), as the space-bar trackpad does.
     case moveCursor(utf16Offset: Int)
+    /// Move the cursor by this many lines (negative is up): the trackpad went up or down. The
+    /// controller turns it into an offset (`CursorLines`), because only it sees the text.
+    case moveCursorLines(Int)
     /// Show the key's pop-up. With `alternates` empty it is the plain key preview; otherwise it is
     /// the accent row and `selected` is the highlighted entry, nil when the finger left the row.
     case showPopup(KeyKind, alternates: [String], selected: Int?)
@@ -69,11 +72,19 @@ public struct TypingEngine: Sendable {
 
     /// How long a finger must rest on a letter with accents before the accent row opens. Seconds.
     public static let accentHoldDelay: TimeInterval = 0.36
-    /// Where the pop-up row of accents grows from: the finger's x when it opens. Entries are at
-    /// least this wide, in points, so a long row stays selectable by a thumb.
-    public static let minimumAccentCellWidth: CGFloat = 20
-    /// The accent row's width in keycap widths, so a cell is the row's width over its count.
-    public static let popupWidthScale: CGFloat = 1.5
+    /// An entry of the accent row, in points; a long row's cells shrink to fit the keyboard.
+    public static let accentCellWidth: CGFloat = 36.5
+    /// More entries than this take two lines, as the stock a does.
+    public static let accentLineLimit = 11
+    /// How far above the key the finger goes to choose from the second line. Turned, the two lines
+    /// share the room over the key and meet half-way.
+    public static let accentUpperLineReach: CGFloat = 50
+    /// The cell of an entry that is a word (".com").
+    public static let wordCellWidth: CGFloat = 53
+    /// How far the finger moves on an open accent row before it starts choosing.
+    public static let accentSlop: CGFloat = 5
+    /// The space kept between the accent row's cells and the keyboard's edge.
+    public static let accentRowInset: CGFloat = 10
 
     /// Delete repeats this long after touch-down, then every `deleteRepeatInterval`.
     public static let deleteRepeatDelay: TimeInterval = 0.36
@@ -88,15 +99,19 @@ public struct TypingEngine: Sendable {
     public static let deleteWordInterval: TimeInterval = 0.25
 
     /// A finger that stays within `trackpadStillRadius` of where it landed on the space bar for
-    /// this long turns the bar into a trackpad.
+    /// this long turns the bar into a trackpad. The radius is a long press's usual allowance: at
+    /// 4 pt the roll of a resting thumb was enough to refuse the trackpad for the whole touch.
     public static let trackpadHoldDelay: TimeInterval = 0.35
-    public static let trackpadStillRadius: CGFloat = 4
+    public static let trackpadStillRadius: CGFloat = 10
     /// How far a character touch must travel before the key under the lift point, rather than
     /// the one it landed on, is typed. About a third of a key pitch: a tap's roll stays well
     /// under it, a slide to the next key goes well past it.
     public static let slideCommitDistance: CGFloat = 12
     /// Effective travel per cursor step, in points.
     public static let trackpadPointsPerCharacter: CGFloat = 7.5
+    /// Travel per line, in points: about the line height of body text, so the cursor keeps pace
+    /// with the finger. Not amplified, because a line is a big step.
+    public static let trackpadPointsPerLine: CGFloat = 22
     /// Shortest time step used for a speed, so two events with the same timestamp do not read as
     /// infinite speed.
     public static let trackpadMinimumInterval: TimeInterval = 0.008
@@ -132,6 +147,8 @@ public struct TypingEngine: Sendable {
     /// keyboard's typing evidence (Setup), never reset by the engine.
     public private(set) var offKeyLifts = 0
 
+    /// The country endings (".sg") the web endings include, from the phone's region and languages.
+    public var webRegions: [String] = []
     /// Whether a touch that lands on a letter may become a swipe. The controller sets it from the
     /// setting, VoiceOver and the field (default off, in which case the engine behaves as it did
     /// before swipe typing). It is read once per touch, at touch-down.
@@ -195,17 +212,81 @@ public struct TypingEngine: Sendable {
         shift = state
     }
 
-    /// The width of one cell of the accent row for a key `keyWidth` wide holding `count` entries.
-    public static func accentCellWidth(keyWidth: CGFloat, count: Int) -> CGFloat {
-        guard count > 0 else { return minimumAccentCellWidth }
-        return max(minimumAccentCellWidth, keyWidth * popupWidthScale / CGFloat(count))
+    /// Where a long press's entries sit over its key. The one source of the cells, for drawing
+    /// them and for choosing one.
+    public struct AccentRow: Equatable, Sendable {
+        /// The left edge of column 0.
+        public let minX: CGFloat
+        public let cellWidth: CGFloat
+        /// The column of each entry. Entry 0, the key's own character, is over the key.
+        public let columns: [Int]
+        /// How many entries the line next to the key holds; the rest are on a second line above.
+        public let perLine: Int
+        /// The top and height of the key the row belongs to.
+        let key: CGRect
+
+        public var lines: Int { columns.count > perLine ? 2 : 1 }
+        public var maxX: CGFloat { minX + cellWidth * CGFloat(perLine) }
+
+        /// The line of entry `index`: 0 is next to the key, 1 above it.
+        public func line(_ index: Int) -> Int { index < perLine ? 0 : 1 }
+
+        /// Entry `index`'s cell, at the key's own height; the view moves it up.
+        public func cell(_ index: Int) -> CGRect {
+            CGRect(
+                x: minX + CGFloat(columns[index]) * cellWidth, y: key.minY, width: cellWidth,
+                height: key.height)
+        }
+
+        /// Whether a finger at `y` points at the second line.
+        public func isUpper(_ y: CGFloat) -> Bool {
+            lines == 2 && y < key.minY - min(TypingEngine.accentUpperLineReach, key.minY / 2)
+        }
+
+        /// The entry whose cell is at `point`; past either end, the last one there.
+        public func index(at point: CGPoint) -> Int {
+            let column = min(max(Int(((point.x - minX) / cellWidth).rounded(.down)), 0), perLine - 1)
+            let entries = isUpper(point.y) ? perLine..<columns.count : 0..<min(perLine, columns.count)
+            return entries.min { abs(columns[$0] - column) < abs(columns[$1] - column) } ?? 0
+        }
     }
 
-    /// Whether the accent row of `keycap` grows leftward. Keys in the right half of the keyboard
-    /// open it toward the middle, as the stock one does, so the row stays on screen; entry 0 is
-    /// always the one nearest the key.
-    public func accentRowGrowsLeftward(from keycap: CGRect) -> Bool {
-        keycap.midX > metrics.width / 2
+    /// The row for `entries` over `keycap`, laid out as the stock keyboard's (read off the owner's
+    /// iPhone, 2026-12-30). It opens toward the farther edge with the key's own character over
+    /// the key. Entries that do not fit on that side are every second one, and go on the key's
+    /// other side. More than `accentLineLimit` entries take two lines.
+    public func accentRow(over keycap: CGRect, entries: [String]) -> AccentRow {
+        let count = max(entries.count, 1)
+        let perLine = count > Self.accentLineLimit ? (count + 1) / 2 : count
+        let ideal = entries.contains { $0.count > 1 } ? Self.wordCellWidth : Self.accentCellWidth
+        let cell = min(ideal, (metrics.width - 2 * Self.accentRowInset) / CGFloat(perLine))
+        let leftward = keycap.midX > metrics.width / 2
+        let side = leftward ? keycap.midX : metrics.width - keycap.midX
+        // The nearest whole number of cells, so moving the row onto the screen never takes the
+        // key's own character off the key.
+        let room = max(Int(((side - Self.accentRowInset) / cell - 0.5).rounded()), 0)
+
+        let others = Array(1..<max(perLine, 1))
+        var behind = Array(stride(from: leftward ? 3 : 2, to: perLine, by: 2).prefix(max(others.count - room, 0)))
+        // Never needed for the stock rows; keeps a long row on a narrow phone on the screen.
+        for index in others.reversed() where behind.count < others.count - room && !behind.contains(index) {
+            behind.append(index)
+        }
+        let ahead = others.filter { !behind.contains($0) }
+        let base = leftward ? ahead.count : behind.count
+        var columns = Array(repeating: base, count: perLine)
+        for (step, index) in ahead.enumerated() { columns[index] = leftward ? base - step - 1 : base + step + 1 }
+        for (step, index) in behind.enumerated() { columns[index] = leftward ? base + step + 1 : base - step - 1 }
+        // The second line runs on from the same end as the first.
+        for index in perLine..<max(count, perLine) {
+            columns.append(leftward ? perLine - 1 - (index - perLine) : index - perLine)
+        }
+
+        let ideally = keycap.midX - cell * (CGFloat(base) + 0.5)
+        let last = metrics.width - Self.accentRowInset - cell * CGFloat(perLine)
+        return AccentRow(
+            minX: max(min(ideally, last), Self.accentRowInset), cellWidth: cell, columns: columns,
+            perLine: perLine, key: keycap)
     }
 
     /// The trackpad's gain at a finger speed in points per second.
@@ -223,35 +304,55 @@ public struct TypingEngine: Sendable {
         return last.gain
     }
 
-    /// The accents of a key, lowercase, nearest first, or empty. iOS English; the table is
-    /// unchecked against the stock keyboard until Milestone 2's device pass.
-    public static func accents(for key: String) -> [String] {
-        accentTable[key] ?? []
+    /// What a long press on a key offers, lowercase, nearest the key first, or empty. The first
+    /// entry is the key's own character, so a press held a moment too long and lifted still types
+    /// the key. Web endings are on `.com` in an address field and on the full stop in an email or
+    /// search field, where a plain hold and lift types ".com", as on the stock keyboard (seen on
+    /// the owner's iPhone, 2026-12-30). An address field's own full stop is a trackpad when held.
+    public static func alternates(for key: String, field: FieldKeyboardKind, regions: [String] = []) -> [String] {
+        switch (key, field) {
+        case (".", .email), (".", .webSearch), (".com", _):
+            return [".com", ".org", ".edu"] + regions.prefix(2) + [".net"]
+        case (".", .url): return []
+        default:
+            guard let others = alternateTable[key] else { return [] }
+            return [key] + others.split(separator: " ").map(String.init)
+        }
     }
 
-    private static let accentTable: [String: [String]] = [
-        "a": ["à", "á", "â", "ä", "æ", "ã", "å", "ā"],
-        "c": ["ç", "ć", "č"],
-        "e": ["è", "é", "ê", "ë", "ē", "ė", "ę"],
-        "i": ["î", "ï", "í", "ī", "į", "ì"],
-        "l": ["ł"],
-        "n": ["ñ", "ń"],
-        "o": ["ô", "ö", "ò", "ó", "œ", "ø", "ō", "õ"],
-        "s": ["ß", "ś", "š"],
-        "u": ["û", "ü", "ù", "ú", "ū"],
-        "y": ["ÿ"],
-        "z": ["ž", "ź", "ż"],
-        ".": ["…"],
-        "-": ["\u{2013}", "\u{2014}", "•"],
-        "$": ["₽", "¥", "€", "¢", "£", "₩"],
-        "&": ["§"],
-        "?": ["¿"],
-        "!": ["¡"],
-        "0": ["°"],
-        "/": ["\\"],
-        "'": ["’", "‘", "‚", "`"],
-        "\"": ["”", "“", "„", "«", "»"],
-        "%": ["‰"],
+    /// The characters and their order are the stock US English keyboard's, checked on 2026-12-30
+    /// against the tables macOS 27 carries for iOS apps.
+    private static let alternateTable: [String: String] = [
+        "a": "à á â ä ǎ æ ã å ā ă ą",
+        "c": "ç ć č ċ",
+        "d": "ď ð",
+        "e": "è é ê ë ě ẽ ē ė ę",
+        "g": "ğ ġ",
+        "h": "ħ",
+        "i": "ì í î ï ǐ ĩ ī ı į",
+        "k": "ķ",
+        "l": "ł ļ ľ",
+        "n": "ñ ń ņ ň",
+        "o": "ò ó ô ö ǒ œ ø õ ō ő",
+        "r": "ř",
+        "s": "ß ş ș ś š",
+        "t": "ț ť þ",
+        "u": "ù ú û ü ǔ ũ ū ű ů ų",
+        "w": "ŵ",
+        "y": "ý ŷ ÿ",
+        "z": "ź ž ż",
+        ".": "…",
+        "-": "\u{2013} \u{2014} •",
+        "$": "€ £ ¥ ₩ ₽ ¢",
+        "&": "§",
+        "?": "¿",
+        "!": "¡",
+        "0": "°",
+        "/": "\\",
+        "'": "’ ‘ `",
+        "\"": "” “ „ » «",
+        "%": "‰",
+        "=": "≠ ≈",
     ]
 
     // MARK: - Touch state
@@ -266,10 +367,12 @@ public struct TypingEngine: Sendable {
     private struct Accents: Sendable {
         var alternates: [String]
         var selected: Int?
-        /// The finger's x when the row opened; movement is measured from it.
+        /// The finger's x when the row opened. Entry 0 stays chosen until the finger has moved
+        /// `accentSlop` from it, so a hold near the key's edge does not pick a neighbour; from
+        /// then on the cell under the finger is chosen.
         var anchorX: CGFloat
-        var leftward: Bool
-        var cellWidth: CGFloat
+        var isFollowing = false
+        var row: AccentRow
     }
 
     private struct Touch: Sendable {
@@ -292,9 +395,10 @@ public struct TypingEngine: Sendable {
         /// Space: the finger left the still radius before the hold, so no trackpad.
         var drifted = false
         var trackpadActive = false
-        var trackpadLastX: CGFloat = 0
+        var trackpadLast = CGPoint.zero
         var trackpadLastTime: TimeInterval = 0
         var trackpadResidual: CGFloat = 0
+        var trackpadLineResidual: CGFloat = 0
         /// Shift: what shift was at touch-down, and whether another finger used it meanwhile.
         var priorShift: ShiftState = .off
         var shiftUsed = false
@@ -351,7 +455,7 @@ public struct TypingEngine: Sendable {
         id: Int, point: CGPoint, time: TimeInterval, bias: [String: Double],
         into out: inout [TypingEffect]
     ) {
-        guard let frame = HitTester.key(at: point, frames: frames, bias: bias) else { return }
+        guard var frame = HitTester.key(at: point, frames: frames, bias: bias) else { return }
 
         // Rollover: a character or space still down is committed before this key, so fast typing
         // that overlaps two fingers comes out in order. A held shift counts as used.
@@ -360,6 +464,8 @@ public struct TypingEngine: Sendable {
             if held.role == .shift { touches[other]?.shiftUsed = true }
             commitIfHeld(id: other, bias: bias, into: &out)
         }
+        // A committed space or apostrophe can bring the letters back: this finger is then on them.
+        if let now = HitTester.key(at: point, frames: frames, bias: bias) { frame = now }
 
         out.append(.feedback)
         var touch = Touch(
@@ -490,7 +596,9 @@ public struct TypingEngine: Sendable {
             let landed = HitTester.key(at: point, frames: frames, bias: bias)
             guard landed?.kind == touch.origin.kind else { break }
             switch touch.origin.kind {
-            case .return: out.append(.insert("\n", tap: nil))
+            case .return:
+                out.append(.insert("\n", tap: nil))
+                returnToLettersAfterTyping(into: &out)
             case .emoji: out.append(.showEmoji)
             case .globe: out.append(.globe)
             default: break
@@ -518,18 +626,32 @@ public struct TypingEngine: Sendable {
         guard var touch = touches[id] else { return }
         switch touch.role {
         case .character:
+            // An address field has no space bar, so its full stop and slash are the trackpad.
+            if field == .url, page == .letters, touch.accents == nil, !touch.isSwiping,
+                case .character(let text) = touch.origin.kind,
+                text == "." || text == "/", touch.currentKey?.kind == touch.origin.kind,
+                distance(touch.point, touch.start) <= Self.trackpadStillRadius,
+                time - touch.downTime + Self.epsilon >= Self.trackpadHoldDelay
+            {
+                if touch.popup != nil { out.append(.hidePopup) }
+                touch.popup = nil
+                touch.role = .space
+                touch.trackpadActive = true
+                touch.trackpadLast = touch.point
+                touch.trackpadLastTime = time
+                out.append(.trackpad(true))
+                break
+            }
             if page != .numberPad, touch.accents == nil, !touch.isSwiping, let key = touch.currentKey,
                 case .character(let text) = key.kind,
                 time - touch.keyEnteredAt + Self.epsilon >= Self.accentHoldDelay
             {
-                let base = Self.accents(for: text)
-                if !base.isEmpty {
-                    let cased = base.map { casedForShift($0) }
+                let entries = Self.alternates(for: text, field: field, regions: webRegions)
+                if !entries.isEmpty {
+                    let cased = entries.map { casedForShift($0) }
                     let accents = Accents(
                         alternates: cased, selected: 0, anchorX: touch.point.x,
-                        leftward: accentRowGrowsLeftward(from: key.keycap),
-                        cellWidth: Self.accentCellWidth(
-                            keyWidth: key.keycap.width, count: cased.count))
+                        row: accentRow(over: key.keycap, entries: cased))
                     touch.accents = accents
                     touch.popup = key.kind
                     out.append(.showPopup(key.kind, alternates: cased, selected: 0))
@@ -540,7 +662,7 @@ public struct TypingEngine: Sendable {
                 time - touch.downTime + Self.epsilon >= Self.trackpadHoldDelay
             {
                 touch.trackpadActive = true
-                touch.trackpadLastX = touch.point.x
+                touch.trackpadLast = touch.point
                 touch.trackpadLastTime = time
                 out.append(.trackpad(true))
             }
@@ -619,9 +741,11 @@ public struct TypingEngine: Sendable {
             // Below the key is out of the row: lifting here types nothing.
             selected = nil
         } else {
-            let travel = touch.point.x - accents.anchorX
-            let step = Int(((accents.leftward ? -travel : travel) / accents.cellWidth).rounded(.down))
-            selected = min(max(step, 0), accents.alternates.count - 1)
+            if abs(touch.point.x - accents.anchorX) > Self.accentSlop || accents.row.isUpper(touch.point.y) {
+                accents.isFollowing = true
+            }
+            touch.accents = accents
+            selected = accents.isFollowing ? accents.row.index(at: touch.point) : 0
         }
         guard selected != accents.selected else { return }
         accents.selected = selected
@@ -637,7 +761,10 @@ public struct TypingEngine: Sendable {
         if touch.popup != nil { out.append(.hidePopup) }
         if let accents = touch.accents {
             if let selected = accents.selected {
-                typeCased(accents.alternates[selected], tap: nil, into: &out)
+                // The key's own character is an ordinary tap of the key, for autocorrect.
+                let isKey = selected == 0 && touch.currentKey?.kind.characterValue == accents.alternates[0].lowercased()
+                let tap = isKey ? touch.currentKey.map { CGPoint(x: $0.keycap.midX, y: $0.keycap.midY) } : nil
+                typeCased(accents.alternates[selected], tap: tap, into: &out)
             }
             return
         }
@@ -660,12 +787,21 @@ public struct TypingEngine: Sendable {
     }
 
     /// Whether this move makes the touch a swipe: swipe typing is on for the touch, no accent row
-    /// is open, the touch is still within `accentHoldDelay` of touch-down, and the finger is now
-    /// more than one key pitch from where it landed. Later than that the touch is the plain
-    /// character touch it always was, so a slow slide types the key under the lift.
+    /// is open, and the finger is now more than one key pitch from where it landed, within
+    /// `accentHoldDelay` of touch-down or after moving more than a pitch by then. Any later touch is the
+    /// plain character touch it always was, so a slow slide types the key under the lift.
     private func startsSwipe(_ touch: Touch, at time: TimeInterval) -> Bool {
-        guard page == .letters, time - touch.downTime + Self.epsilon < Self.accentHoldDelay else { return false }
-        return SwipeDecoder.isSwipe(start: touch.start, current: touch.point, pitch: letterPitch)
+        guard page == .letters, SwipeDecoder.isSwipe(start: touch.start, current: touch.point, pitch: letterPitch)
+        else { return false }
+        if time - touch.downTime + Self.epsilon < Self.accentHoldDelay { return true }
+        // "the" goes down to h and back past the t: the finger has gone a long way while it is still near
+        // where it landed, and is no resting finger that slides off its key late.
+        var travelled = CGFloat(0)
+        for index in touch.path.indices.dropFirst() where touch.times[index] - touch.downTime < Self.accentHoldDelay {
+            travelled += hypot(
+                touch.path[index].x - touch.path[index - 1].x, touch.path[index].y - touch.path[index - 1].y)
+        }
+        return travelled >= letterPitch
     }
 
     /// The end of a swipe, by lift or by another finger landing. A path that lifts on its
@@ -708,6 +844,9 @@ public struct TypingEngine: Sendable {
         guard var touch = touches[id] else { return }
         switch touch.role {
         case .character:
+            // Done with before its key acts: an apostrophe brings the letters back, and the keys
+            // under fingers still typing get new pop-ups then.
+            touches[id]?.role = .finished
             if touch.isSwiping {
                 // A second finger landed: the swipe ends here, before that finger is handled.
                 finishSwipe(touch, at: touch.times.last ?? touch.downTime, into: &out)
@@ -740,7 +879,12 @@ public struct TypingEngine: Sendable {
     ) {
         out.append(.insert(text, tap: tap))
         lastShiftTapDown = nil
-        if page == .numbers || page == .symbols { typedOnSymbolPage = true }
+        if page == .numbers || page == .symbols {
+            typedOnSymbolPage = true
+            // An apostrophe is typed in the middle of a word ("don't"), so the letters come back
+            // at once, as on the stock keyboard.
+            if text == "'" || text == "’" { returnToLettersAfterTyping(into: &out) }
+        }
         if page == .letters, shift == .on, !touches.values.contains(where: { $0.role == .shift }) {
             shift = .off
             out.append(.setShift(.off))
@@ -750,12 +894,21 @@ public struct TypingEngine: Sendable {
     private mutating func typeSpace(into out: inout [TypingEffect]) {
         out.append(.insert(" ", tap: nil))
         lastShiftTapDown = nil
-        // A space after something typed on the numbers or symbols page goes back to letters in
-        // the same batch, so the plane has switched before the next touch.
-        if typedOnSymbolPage, page == .numbers || page == .symbols {
-            page = .letters
-            recomputeFrames()
-            out.append(.setPage(.letters))
+        returnToLettersAfterTyping(into: &out)
+    }
+
+    /// A space, a return or an apostrophe after something typed on the numbers or symbols page
+    /// goes back to letters in the same batch, so the plane has switched before the next touch.
+    private mutating func returnToLettersAfterTyping(into out: inout [TypingEffect]) {
+        guard typedOnSymbolPage, page == .numbers || page == .symbols else { return }
+        page = .letters
+        recomputeFrames()
+        out.append(.setPage(.letters))
+        // A finger already down for the next character is on the letters now, and its pop-up says so.
+        for id in touches.keys.sorted() {
+            guard var touch = touches[id], touch.role == .character, touch.accents == nil else { continue }
+            followKey(&touch, bias: [:], time: touch.keyEnteredAt, into: &out)
+            touches[id] = touch
         }
     }
 
@@ -769,7 +922,12 @@ public struct TypingEngine: Sendable {
     /// A key that types more than one character (".com") is not a letter and keeps its case.
     private static func capitalised(_ text: String) -> String {
         guard text.count == 1 else { return text }
-        return text == "ß" ? "\u{1E9E}" : text.uppercased()
+        switch text {
+        case "ß": return "\u{1E9E}"
+        // The dotless i's capital is a plain I; the stock row offers the dotted one there.
+        case "ı": return "İ"
+        default: return text.uppercased()
+        }
     }
 
     // MARK: - Shift
@@ -818,22 +976,33 @@ public struct TypingEngine: Sendable {
 
     // MARK: - Trackpad
 
-    /// Turns horizontal travel into cursor steps. Faster movement is amplified, so a long sweep
-    /// crosses a line while a slow one places the cursor exactly.
+    /// Turns travel into cursor steps. Faster sideways movement is amplified, so a long sweep
+    /// crosses a line while a slow one places the cursor exactly; up and down go line by line.
     private func moveTrackpad(
         _ touch: inout Touch, to point: CGPoint, time: TimeInterval,
         into out: inout [TypingEffect]
     ) {
-        let travel = point.x - touch.trackpadLastX
+        let travel = point.x - touch.trackpadLast.x
+        // A thumb sweeping sideways also arcs up or down; only movement that is mostly vertical
+        // counts toward a line, and a sideways step forgets what had gathered.
+        let rise = point.y - touch.trackpadLast.y
+        if abs(rise) > abs(travel) { touch.trackpadLineResidual += rise }
         let elapsed = max(time - touch.trackpadLastTime, Self.trackpadMinimumInterval)
         let speed = abs(travel) / CGFloat(elapsed)
-        touch.trackpadLastX = point.x
+        touch.trackpadLast = point
         touch.trackpadLastTime = time
         touch.trackpadResidual += travel * Self.trackpadGain(speed: speed)
         let steps = Int((touch.trackpadResidual / Self.trackpadPointsPerCharacter).rounded(.towardZero))
-        guard steps != 0 else { return }
-        touch.trackpadResidual -= CGFloat(steps) * Self.trackpadPointsPerCharacter
-        out.append(.moveCursor(utf16Offset: steps))
+        if steps != 0 {
+            touch.trackpadResidual -= CGFloat(steps) * Self.trackpadPointsPerCharacter
+            touch.trackpadLineResidual = 0
+            out.append(.moveCursor(utf16Offset: steps))
+        }
+        let lines = Int((touch.trackpadLineResidual / Self.trackpadPointsPerLine).rounded(.towardZero))
+        if lines != 0 {
+            touch.trackpadLineResidual -= CGFloat(lines) * Self.trackpadPointsPerLine
+            out.append(.moveCursorLines(lines))
+        }
     }
 
     private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {

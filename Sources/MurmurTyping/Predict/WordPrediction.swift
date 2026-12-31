@@ -51,6 +51,17 @@ public struct WordPrediction: Sendable {
         self.init(boundary: boundary, ids: sorted.map { Int32($0.key) }, probabilities: sorted.map(\.value))
     }
 
+    /// The model's probability for one word, nil for a word it cannot write as one token.
+    func probability(of id: Int) -> Float? {
+        var low = 0
+        var high = ids.count
+        while low < high {
+            let middle = (low + high) / 2
+            if Int(ids[middle]) < id { low = middle + 1 } else { high = middle }
+        }
+        return low < ids.count && Int(ids[low]) == id ? probabilities[low] : nil
+    }
+
     /// The words in an id range (a prefix's, from `TypingModel.range(ofPrefix:)`) that the model
     /// gave a probability, in id order.
     func candidates(in range: Range<Int>) -> [Entry] {

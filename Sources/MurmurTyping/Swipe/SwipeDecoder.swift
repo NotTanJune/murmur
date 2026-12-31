@@ -58,6 +58,9 @@ public struct SwipeDecoder: Sendable {
         /// A swipe that lifts on its starting key and never strayed beyond this many pitches
         /// from where it went down is a tap.
         public var tapTravelPitches = 1.6
+        /// The whole way the finger went, in key pitches, up to which such a touch is a tap. "was" loops back
+        /// to its first key without going far from it, and typed "w". Out to `tapTravelPitches` and back.
+        public var tapLengthPitches = 3.2
         /// Keys near the first point whose letters may start the word.
         public var startKeyCount = 5
         /// Keys near the last point whose letters may end the word.
@@ -159,6 +162,9 @@ public struct SwipeDecoder: Sendable {
         public let id: Int?
         /// The log score in nats; only the order and the gaps between candidates mean anything.
         public let score: Double
+        /// The score without what the word before says of this one (`Autocorrector.rankSwipe` puts the
+        /// whole sentence there).
+        let fixedScore: Double
     }
 
     public let model: TypingModel
@@ -257,6 +263,8 @@ public struct SwipeDecoder: Sendable {
         guard let start = path.first, let end = path.last, pitch > 0 else { return false }
         let limit = configuration.tapTravelPitches * Double(pitch)
         for point in path where Double(hypot(point.x - start.x, point.y - start.y)) > limit { return false }
+        let length = zip(path, path.dropFirst()).reduce(0.0) { $0 + Double(hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y)) }
+        guard length <= configuration.tapLengthPitches * Double(pitch) else { return false }
         guard let first = HitTester.key(at: start, frames: frames, bias: [:]),
             let last = HitTester.key(at: end, frames: frames, bias: [:])
         else { return false }
@@ -330,7 +338,7 @@ public struct SwipeDecoder: Sendable {
         let gesture = prepared.gesture
         var search = Search(
             count: count, keep: max(configuration.rerankCount, limit), margin: configuration.rerankMargin)
-        let hasLexicon = !lexicon.entries.isEmpty
+        let hasLexicon = !lexicon.entries.isEmpty || !lexicon.familiar.isEmpty
 
         // Words of the model, by the start and end buckets, the likeliest bucket first so the
         // cut-off is a good one early and a spent scan budget loses only the unlikeliest. A word
@@ -373,9 +381,12 @@ public struct SwipeDecoder: Sendable {
                 let spatial = first + bucket.penalty
                 var bonus = 0.0
                 var display: String?
-                if hasLexicon, let entry = lexicon.entry(for: word) {
-                    bonus = entry.bonus
-                    if entry.respellsKnownWords { display = entry.display }
+                if hasLexicon {
+                    bonus = lexicon.familiar[word] ?? 0
+                    if let entry = lexicon.entries[word] {
+                        bonus += entry.bonus
+                        if entry.respellsKnownWords { display = entry.display }
+                    }
                 }
                 // The pair lookup is the dear part of a word, so it waits until the word could
                 // reach the cut-off with the most a pair is allowed to add to its unigram.
@@ -383,12 +394,13 @@ public struct SwipeDecoder: Sendable {
                 let optimistic = configuration.languageWeight
                     * (unigram + (previous == nil ? 0 : configuration.pairBonusBound))
                 if spatial + optimistic + bonus <= search.cutoff { continue }
-                let language = bonus + configuration.languageWeight * logPrior(id, previous: previous)
+                let prior = configuration.languageWeight * logPrior(id, previous: previous)
+                let language = bonus + prior
                 if spatial + language <= search.cutoff { continue }
                 search.insert(
                     Scored(
                         id: id, lexiconWord: nil, display: display, score: spatial + language,
-                        languageScore: language))
+                        languageScore: language, prior: prior))
             }
         }
 
@@ -434,7 +446,8 @@ public struct SwipeDecoder: Sendable {
             let text = item.display ?? (item.lexiconWord ?? model.word(item.id))
             rescored.append(
                 Candidate(
-                    text: text, id: item.lexiconWord == nil ? item.id : nil, score: spatial + item.languageScore))
+                    text: text, id: item.lexiconWord == nil ? item.id : nil, score: spatial + item.languageScore,
+                    fixedScore: spatial + item.languageScore - item.prior))
         }
         rescored.sort { $0.score > $1.score }
         // A word the strip never volunteers (`SuggestionEngine.neverVolunteered`) is never the first
@@ -634,6 +647,8 @@ public struct SwipeDecoder: Sendable {
         var display: String?
         var score: Double
         var languageScore: Double
+        /// The part of `languageScore` that comes from the word before.
+        var prior = 0.0
     }
 
     /// The best words so far and the scratch the scoring reuses, so a decode allocates these once.

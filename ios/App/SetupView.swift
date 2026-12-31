@@ -61,7 +61,9 @@ final class SetupStatus {
 
     func requestSpeech() async {
         _ = await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+            // Answered on a queue of the system's own. Without `@Sendable` the closure is main-actor
+            // and the app stops there (2026-12-30).
+            SFSpeechRecognizer.requestAuthorization { @Sendable status in continuation.resume(returning: status) }
         }
         refresh()
     }

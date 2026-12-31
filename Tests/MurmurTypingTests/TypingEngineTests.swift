@@ -156,13 +156,15 @@ import Testing
         _ = down(&engine, e, 0)
         #expect(tick(&engine, 0.359).isEmpty)
         let opened = tick(&engine, 0.36)
-        let row = ["è", "é", "ê", "ë", "ē", "ė", "ę"]
+        let row = ["e", "è", "é", "ê", "ë", "ě", "ẽ", "ē", "ė", "ę"]
         #expect(opened == [.showPopup(letter("e"), alternates: row, selected: 0)])
-        // Cells are at least 20 pt wide, so 25 pt to the side is the second cell.
-        let moved = move(&engine, CGPoint(x: e.x + 25, y: e.y), 0.5)
-        #expect(moved == [.showPopup(letter("e"), alternates: row, selected: 1)])
-        let ended = up(&engine, CGPoint(x: e.x + 25, y: e.y), 0.6)
-        #expect(ended == [.hidePopup, .insert("é", tap: nil)])
+        let cell = engine.accentRow(over: frame(letter("e"), in: engine).keycap, entries: row).cellWidth
+        let second = CGPoint(x: e.x + 2 * cell, y: e.y)
+        let moved = move(&engine, second, 0.5)
+        #expect(moved == [.showPopup(letter("e"), alternates: row, selected: 3)])
+        let ended = up(&engine, second, 0.6)
+        // As on the stock keyboard, é is on the key's other side, so two cells right is ê.
+        #expect(ended == [.hidePopup, .insert("ê", tap: nil)])
     }
 
     @Test("A lift before the hold types the plain letter; keys without accents never open a row")
@@ -188,7 +190,8 @@ import Testing
             Issue.record("no accent row")
             return
         }
-        #expect(row.first == "À")
+        #expect(row.first == "A")
+        #expect(row.dropFirst().first == "À")
         let k = frame(letter("a"), in: engine)
         let below = CGPoint(x: a.x, y: k.hitRect.maxY + 6)
         #expect(move(&engine, below, 0.5) == [.showPopup(letter("a"), alternates: row, selected: nil)])
@@ -202,7 +205,7 @@ import Testing
         let o = center(letter("o"), in: engine)
         _ = down(&engine, o, 0)
         _ = tick(&engine, 0.4)
-        let moved = move(&engine, CGPoint(x: o.x - 25, y: o.y), 0.5)
+        let moved = move(&engine, CGPoint(x: o.x - 30, y: o.y), 0.5)
         #expect(moved.contains { if case .showPopup(_, _, let s) = $0 { s == 1 } else { false } })
     }
 
@@ -240,11 +243,11 @@ import Testing
         _ = down(&engine, s, 0)
         #expect(up(&engine, s, 0.1) == [.insert(" ", tap: nil)])
 
-        // Slid more than 4 pt before 0.35 s: it never becomes a trackpad, even if held on.
+        // Slid more than 10 pt before 0.35 s: it never becomes a trackpad, even if held on.
         _ = down(&engine, 2, s, 1)
-        _ = move(&engine, 2, CGPoint(x: s.x + 10, y: s.y), 1.2)
+        _ = move(&engine, 2, CGPoint(x: s.x + 14, y: s.y), 1.2)
         #expect(tick(&engine, 1.5).isEmpty)
-        #expect(up(&engine, 2, CGPoint(x: s.x + 10, y: s.y), 1.6) == [.insert(" ", tap: nil)])
+        #expect(up(&engine, 2, CGPoint(x: s.x + 14, y: s.y), 1.6) == [.insert(" ", tap: nil)])
     }
 
     @Test("A still hold of 0.35 s turns the space bar into a trackpad; no space is typed")

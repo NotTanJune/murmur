@@ -72,12 +72,15 @@ final class KeyboardViewController: UIInputViewController {
         KeyFeedback.attach(to: view)
         typing.popupHost = view
         typing.onGlobe = { [weak self] button, event in self?.handleInputModeList(from: button, with: event) }
+        // Coming back to an app brings the keyboard back without an appearance of its own.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(hostBecameActive), name: .NSExtensionHostDidBecomeActive, object: nil)
         // Emoji search makes the keyboard taller; the height is read again at the next layout.
         typing.onHeightChange = { [weak self] in self?.view.setNeedsLayout() }
         // Dictation types through the same shift state as the keys, and tells the controller
         // what it typed so the shift key and the strip follow.
         dictation.takeShift = { [weak self] in self?.typing.takeShiftForDictation() ?? false }
-        dictation.onTextInserted = { [weak self] in self?.typing.noteDictationInserted() }
+        dictation.onTextInserted = { [weak self] in self?.typing.noteDictationInserted($0) }
         let host = UIHostingController(rootView: KeyboardView(
             dictation: dictation,
             typing: typing,
@@ -200,6 +203,10 @@ final class KeyboardViewController: UIInputViewController {
         relaxTouchDelays()
     }
 
+    @objc private func hostBecameActive() {
+        typing.keyboardDidAppear()
+    }
+
     /// Keys went missing on a device, so the touches were lost before the key plane saw them.
     /// The likely holder is a system gesture recognizer with `delaysTouchesBegan` that then
     /// recognizes. This walks from the key plane up through every superview to the window and
@@ -244,7 +251,9 @@ final class KeyboardViewController: UIInputViewController {
     /// Opens the Murmur app at its setup screen. An extension has no `UIApplication.shared`, so
     /// this finds the application object in the responder chain and calls
     /// `openURL:options:completionHandler:` on it. The old one-argument `openURL:` is not used:
-    /// it is deprecated since iOS 10 and does nothing on current systems.
+    /// it is deprecated since iOS 10 and does nothing on current systems. **Only the application:** a
+    /// `UIScene` comes first in the chain and answers the same selector, but its options are an object
+    /// and not a dictionary, and the dictionary crashed the keyboard (2026-12-30).
     /// `extensionContext.open` is the fallback if the chain holds no application, but it is
     /// documented for Today widgets and generally reports failure for a keyboard.
     private func openMurmur() {
@@ -252,7 +261,7 @@ final class KeyboardViewController: UIInputViewController {
         let selector = NSSelectorFromString("openURL:options:completionHandler:")
         var responder: UIResponder? = view
         while let current = responder {
-            if current.responds(to: selector), let implementation = current.method(for: selector) {
+            if current is UIApplication, current.responds(to: selector), let implementation = current.method(for: selector) {
                 typealias Open = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, (@convention(block) (Bool) -> Void)?) -> Void
                 unsafeBitCast(implementation, to: Open.self)(current, selector, url as NSURL, [:], nil)
                 return

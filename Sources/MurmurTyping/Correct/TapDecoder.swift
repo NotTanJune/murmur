@@ -31,6 +31,12 @@ public enum CandidateKind: Hashable, Sendable {
     case split
     /// A word from the user's lexicon that the word model lacks.
     case lexicon
+    /// More slips than the search above allows, found by comparing the taps with the whole word list
+    /// (`WordRescue`).
+    case jumbled
+    /// A word people write for the typed one ("their" for "there"), offered only where the language
+    /// model has read the sentence.
+    case mixedUp
     /// The string as typed, offered for a word the model does not know, so that a posterior
     /// accounts for the chance that the user typed exactly what they meant.
     case literal
@@ -101,9 +107,9 @@ public struct TapDecoder: Sendable {
         /// How many cuts get that search, the ones whose other half is the strongest word.
         public var splitEditCuts = 3
         /// A single fix whose posterior reaches this settles the word: the two-edit search is skipped.
-        /// It sits at the policy's own bar (`AutocorrectPolicy.Thresholds.unknownPosterior`), because a
-        /// second look at a word that already passes it can only dilute the answer.
-        public var settledPosterior = 0.6
+        /// Well above the policy's own bar: at that bar (0.6) a word with several slips was settled by
+        /// the first cheap reading, which was often the wrong word (`ContextCorrectionBench`).
+        public var settledPosterior = 0.9
         /// A letter is a candidate for a tap only inside this many σ (Mahalanobis distance).
         public var pruneSigmas = 2.5
         /// Nats subtracted for two swapped neighbours.
@@ -114,10 +120,21 @@ public struct TapDecoder: Sendable {
         public var insertionPenalty = 6.0
         /// Nats subtracted for a tap read as a key next to the one it landed on. The letter is
         /// reached whatever the Gaussian says, so a tap on the centre of `n` can still be a `b`.
+        /// `makeTables` adds `substitutionSpread * raw[letter]` on top (about −2.3 to −3.1 nats
+        /// for a neighbour key), so 5.0 puts the total cost at about −7.3 to −8.1 nats; higher
+        /// `AutocorrectLevel` settings lower this so neighbour slips like "tk" for "to" beat
+        /// omissions more readily.
         public var substitutionPenalty = 5.0
         /// The share of the Gaussian's own score that a neighbour substitution keeps, so that of
         /// two neighbours the nearer one is likelier.
         public var substitutionSpread = 0.5
+        /// The same for a word of at most `shortTaps` letters when the language model has read the
+        /// sentence. The word list holds nearly every pair of letters ("se", "je", "hr"), so at the full
+        /// cost a slip in a short word never beat the letters as typed; the sentence tells them apart.
+        /// At 2.5 a slip a quarter of the way back to the key meant comes out right for 91.8% of two-letter
+        /// and 97.0% of three-letter words of the replay sentences, 83.2 and 91.7% at 5 (2026-12-31).
+        public var shortSubstitutionPenalty = 2.5
+        public var shortTaps = 3
         /// A second edit in one word costs this much more than the first.
         public var secondEditPenalty = 1.5
         /// A word with at least this many taps may spend two edits.
@@ -137,6 +154,22 @@ public struct TapDecoder: Sendable {
         public var literalLogPriorBase = -4.0
         public var literalLogPriorPerLetter = -2.5
         public var literalShortLetters = 6
+        /// The language model's share of a word's prior where it has answered; the pair model has the
+        /// rest, which is all there is for a word the language model writes in pieces.
+        public var sentenceShare = 0.95
+        /// The share of the pair model's probability a word keeps when the language model has answered
+        /// but cannot write it as one token: its silence is not evidence against the word.
+        public var piecesShare = 0.3
+        /// Nats subtracted for a word people mix up with the typed one.
+        public var mixedUpPenalty = 3.5
+        /// A string of at least this many taps that is no word is compared with the whole list when
+        /// the cheap readings leave it open.
+        public var rescueMinTaps = 4
+        /// How many nats behind the best cheap reading a word found that way may be.
+        public var rescueWindow = 3.0
+        /// Nats subtracted for a word made of the typed letters in another order, before the one for
+        /// each letter out of place.
+        public var anagramPenalty = 6.0
         /// Candidates returned, best first. Posteriors are normalised over all found.
         public var maxCandidates = 8
         /// Words with more taps than this are not decoded.
@@ -167,6 +200,10 @@ public struct TapDecoder: Sendable {
         public let kind: CandidateKind
         /// The text is the owner's spelling ("iPhone") and must not be re-cased to the typed word.
         public let preservesCase: Bool
+        /// The score without the language term of the first word, which is the part that changes
+        /// when the word before it does (`TapDecoder.score(of:in:)`). Equal to `score` for a
+        /// candidate the model has no id for.
+        let fixedScore: Double
     }
 
     /// The decoder's answer for one word.
@@ -237,6 +274,14 @@ public struct TapDecoder: Sendable {
         }
     }
 
+    /// The centre of a letter's keycap, for a tap that stands in for one that was not recorded.
+    /// Nil for anything but `a` to `z`, or before the layout has all 26 letters.
+    public func keyCentre(of letter: Character) -> CGPoint? {
+        guard centres.count == 26, let byte = letter.asciiValue, byte >= Self.letterA, byte < Self.letterA + 26
+        else { return nil }
+        return centres[Int(byte - Self.letterA)]
+    }
+
     // MARK: - Decoding
 
     /// Decodes one word.
@@ -248,6 +293,11 @@ public struct TapDecoder: Sendable {
     ///     or after a word the model does not know, which scores by frequency alone.
     ///   - lexicon: the user's own words, which add candidates and bonuses.
     public func decode(taps: [WordTap], previous: Int?, lexicon: UserLexicon = .empty) -> Decoding {
+        decode(taps: taps, context: WordContext(previous: previous), lexicon: lexicon)
+    }
+
+    /// The same, with the language model's reading of the sentence when `context` has one.
+    public func decode(taps: [WordTap], context: WordContext, lexicon: UserLexicon = .empty) -> Decoding {
         let typed = taps.map { $0.key.characterValue ?? "" }.joined().lowercased()
         let typedID = model.id(of: typed)
         let empty = Decoding(typed: typed, typedID: typedID, candidates: [])
@@ -267,13 +317,20 @@ public struct TapDecoder: Sendable {
         ) {
             let key = UserLexicon.fold(text)
             if let existing = found[key], existing.score >= score { return }
+            let language = ids.first.map { configuration.languageWeight * logPrior($0, context: context) } ?? 0
             found[key] = Candidate(
-                text: text, ids: ids, score: score, posterior: 0, kind: kind, preservesCase: preservesCase)
+                text: text, ids: ids, score: score, posterior: 0, kind: kind, preservesCase: preservesCase,
+                fixedScore: score - language)
         }
 
+        // What a neighbour hit costs less in a short word whose sentence is known.
+        let shortRebate = context.prediction != nil && taps.count <= configuration.shortTaps
+            ? max(configuration.substitutionPenalty - configuration.shortSubstitutionPenalty, 0) : 0
         func offerWords(_ terminals: [Terminal]) {
             for terminal in terminals {
-                var score = terminal.score + configuration.languageWeight * logPrior(terminal.id, previous: previous)
+                var score = terminal.score + configuration.languageWeight * logPrior(terminal.id, context: context)
+                    + (lexicon.familiar[terminal.word] ?? 0)
+                    + (terminal.kind == .substitution ? shortRebate : 0)
                 if let entry = lexicon.entry(for: terminal.word) {
                     score += entry.bonus
                     if entry.respellsKnownWords {
@@ -306,7 +363,7 @@ public struct TapDecoder: Sendable {
         // 3. A missed space.
         var anchors: [SplitAnchor] = []
         if taps.count >= configuration.minSplitTaps {
-            let exact = splits(tables, count: taps.count, previous: previous)
+            let exact = splits(tables, count: taps.count, context: context)
             anchors = exact.anchors
             for split in exact.found { offer(split.text, ids: split.ids, score: split.score, kind: .split) }
         }
@@ -330,25 +387,51 @@ public struct TapDecoder: Sendable {
                             tables, from: 0, to: taps.count, maxEdits: 2, beam: configuration.secondStageBeamWidth,
                             editBeam: configuration.editBeamWidth))
                 }
-                for split in editedSplits(anchors, tables: tables, count: taps.count, previous: previous) {
+                for split in editedSplits(anchors, tables: tables, count: taps.count, context: context) {
                     offer(split.text, ids: split.ids, score: split.score, kind: .split)
                 }
+                // 6. Whatever is still open is compared with every word there is.
+                if taps.count >= configuration.rescueMinTaps {
+                    let standing = found.values.map(\.score).max() ?? -.infinity
+                    for match in rescue(
+                        taps: taps, resolved: resolved, tables: tables, context: context, standing: standing)
+                    {
+                        let word = model.word(match.id)
+                        guard isWord(word), found[word] == nil else { continue }
+                        offer(word, ids: [match.id], score: match.score, kind: .jumbled)
+                    }
+                }
+            }
+        } else if context.prediction != nil {
+            // 7. A word that is spelled right and may be the wrong word.
+            let spatial = zip(resolved.indices, resolved).reduce(0.0) { $0 + tables.g[$1.0][$1.1] }
+            for word in MixedUpWords.alternatives(to: typed) {
+                guard let id = model.id(of: word) else { continue }
+                offer(
+                    word, ids: [id],
+                    score: spatial - configuration.mixedUpPenalty
+                        + configuration.languageWeight * logPrior(id, context: context),
+                    kind: .mixedUp)
             }
         }
 
-        return Decoding(typed: typed, typedID: typedID, candidates: rank(Array(found.values)))
+        return Decoding(typed: typed, typedID: typedID, candidates: rank(Array(found.values), typed: typed))
     }
 
     /// Orders by score (ties by text, so the answer never depends on dictionary order), turns the
     /// scores into posteriors over everything found and keeps the best few.
-    private func rank(_ found: [Candidate]) -> [Candidate] {
+    /// `typed` is always among them: the policy weighs every fix against it.
+    private func rank(_ found: [Candidate], typed: String = "") -> [Candidate] {
         let sorted = found.sorted { $0.score != $1.score ? $0.score > $1.score : $0.text < $1.text }
         guard let best = sorted.first?.score else { return [] }
         let total = sorted.reduce(0.0) { $0 + exp($1.score - best) }
-        return sorted.prefix(configuration.maxCandidates).map {
+        let kept = sorted.enumerated().filter {
+            $0.offset < configuration.maxCandidates || UserLexicon.fold($0.element.text) == typed
+        }
+        return kept.map(\.element).map {
             Candidate(
                 text: $0.text, ids: $0.ids, score: $0.score, posterior: exp($0.score - best) / total,
-                kind: $0.kind, preservesCase: $0.preservesCase)
+                kind: $0.kind, preservesCase: $0.preservesCase, fixedScore: $0.fixedScore)
         }
     }
 
@@ -362,6 +445,60 @@ public struct TapDecoder: Sendable {
             return log(configuration.backoffWeight) + Double(model.unigram(id)) * Self.ln10
         }
         return Double(model.unigram(id)) * Self.ln10
+    }
+
+    /// ln P(word | everything before it): the language model's probability blended with the pair
+    /// model's where it has answered, else the pair model's alone. A contraction the language model
+    /// writes in two pieces ("you're") takes the share of its first piece that the word list says
+    /// goes on to the second.
+    func logPrior(_ id: Int, context: WordContext) -> Double {
+        let pair = logPrior(id, previous: context.previous)
+        guard let prediction = context.prediction else { return pair }
+        var sentence = prediction.probability(of: id).map(Double.init)
+        if sentence == nil, model.isContraction(id) {
+            let stem = String(model.word(id).prefix { $0 != "'" })
+            if let stemID = model.id(of: stem), let whole = prediction.probability(of: stemID) {
+                let share = pow(10, Double(model.unigram(id) - model.unigram(stemID)))
+                sentence = Double(whole) * min(share, 1)
+            }
+        }
+        guard let sentence else { return pair + log(configuration.piecesShare) }
+        let share = configuration.sentenceShare
+        return log(share * sentence + (1 - share) * exp(pair))
+    }
+
+    /// What a candidate would score with another word, or another sentence, before it.
+    func score(of candidate: Candidate, in context: WordContext) -> Double {
+        guard let first = candidate.ids.first else { return candidate.score }
+        return candidate.fixedScore + configuration.languageWeight * logPrior(first, context: context)
+    }
+
+    private func rescue(
+        taps: [WordTap], resolved: [Int], tables: Tables, context: WordContext, standing: Double
+    ) -> [WordRescue.Match] {
+        // No word can have a better prior than the sentence's likeliest, which says how much a word
+        // may cost and still come near what the cheap readings found.
+        let likeliest = context.prediction?.best.first.map { Double($0.probability) } ?? 0.05
+        let bound = configuration.languageWeight * log(min(likeliest + 0.05, 1))
+        let ceiling = bound - standing + configuration.rescueWindow
+        let costs = WordRescue.Costs(
+            omission: Float(configuration.omissionPenalty), insertion: Float(configuration.insertionPenalty),
+            transposition: Float(configuration.transpositionPenalty), extra: Float(configuration.secondEditPenalty),
+            apostrophe: Float(configuration.apostrophePenalty), anagram: Float(configuration.anagramPenalty))
+        var substitution = [Float](repeating: costs.stranger + costs.extra, count: taps.count * 26)
+        for tap in taps.indices {
+            for letter in 0..<26 where WordRescue.soundsAlike(resolved[tap], letter) {
+                substitution[tap * 26 + letter] = costs.sound + costs.extra
+            }
+            for option in tables.substitutes[tap] {
+                let cost = Float(-option.g) + costs.extra
+                substitution[tap * 26 + option.letter] = min(substitution[tap * 26 + option.letter], cost)
+            }
+            for option in tables.admissible[tap] { substitution[tap * 26 + option.letter] = Float(-option.g) }
+        }
+        return WordRescue(substitution: substitution, typed: resolved, costs: costs).matches(
+            model: model, limit: configuration.maxCandidates, ceiling: Float(ceiling), bound: Float(bound),
+            weight: configuration.languageWeight, prior: { logPrior($0, context: context) })
     }
 
     /// ln P of a typed string the model does not know (see `Configuration.literalLogPriorBase`).
@@ -622,6 +759,13 @@ public struct TapDecoder: Sendable {
         }
         if letters.count == taps {
             consider(sum(letters.indices.map { ($0, letters[$0]) }), .exact)
+            // One tap on the key beside the letter, further off than the Gaussian reaches.
+            let missed = letters.indices.filter { tables.g[$0][letters[$0]] == -.infinity }
+            if missed.count == 1, let j = missed.first,
+                let swap = tables.substitutes[j].first(where: { $0.letter == letters[j] })
+            {
+                consider(sum(letters.indices.filter { $0 != j }.map { ($0, letters[$0]) }) + swap.g, .substitution)
+            }
             for j in 0..<(taps - 1) where letters[j] != letters[j + 1] {
                 var swapped = letters
                 swapped.swapAt(j, j + 1)
@@ -671,11 +815,11 @@ public struct TapDecoder: Sendable {
     }
 
     private func combine(
-        _ left: [Terminal], _ right: [Terminal], edits: Int, previous: Int?
+        _ left: [Terminal], _ right: [Terminal], edits: Int, context: WordContext
     ) -> [(text: String, ids: [Int], score: Double)] {
         var result: [(text: String, ids: [Int], score: Double)] = []
         for first in left {
-            let head = configuration.languageWeight * logPrior(first.id, previous: previous)
+            let head = configuration.languageWeight * logPrior(first.id, context: context)
             for second in right where first.edits + second.edits == edits {
                 let tail = configuration.languageWeight * logPrior(second.id, previous: first.id)
                 result.append((
@@ -691,14 +835,14 @@ public struct TapDecoder: Sendable {
     /// exactly and cut to its likeliest few; the halves are then combined, the second scored after
     /// the first. The anchors say which cuts have a half worth building an edited reading on.
     private func splits(
-        _ tables: Tables, count: Int, previous: Int?
+        _ tables: Tables, count: Int, context: WordContext
     ) -> (found: [(text: String, ids: [Int], score: Double)], anchors: [SplitAnchor]) {
         var result: [(text: String, ids: [Int], score: Double)] = []
         var anchors: [SplitAnchor] = []
         for cut in 1..<count {
             let left = halves(tables, 0, cut, edits: 0)
             let right = halves(tables, cut, count, edits: 0)
-            result += combine(left, right, edits: 0, previous: previous)
+            result += combine(left, right, edits: 0, context: context)
             if let best = left.first, count - cut >= configuration.splitEditMinTaps {
                 anchors.append(SplitAnchor(strength: strength(best), cut: cut, anchorIsLeft: true))
             }
@@ -713,7 +857,7 @@ public struct TapDecoder: Sendable {
     /// out). That search is dear, so it runs only for the few cuts whose other half is the
     /// strongest word (`the`, `of`): a split worth believing has one half the user plainly meant.
     private func editedSplits(
-        _ anchors: [SplitAnchor], tables: Tables, count: Int, previous: Int?
+        _ anchors: [SplitAnchor], tables: Tables, count: Int, context: WordContext
     ) -> [(text: String, ids: [Int], score: Double)] {
         let picks = anchors.sorted { $0.strength != $1.strength ? $0.strength > $1.strength : $0.cut < $1.cut }
         var result: [(text: String, ids: [Int], score: Double)] = []
@@ -721,11 +865,11 @@ public struct TapDecoder: Sendable {
             if pick.anchorIsLeft {
                 result += combine(
                     halves(tables, 0, pick.cut, edits: 0), halves(tables, pick.cut, count, edits: 1), edits: 1,
-                    previous: previous)
+                    context: context)
             } else {
                 result += combine(
                     halves(tables, 0, pick.cut, edits: 1), halves(tables, pick.cut, count, edits: 0), edits: 1,
-                    previous: previous)
+                    context: context)
             }
         }
         return result

@@ -85,7 +85,7 @@ public struct RejectionSet: Sendable, Equatable {
 /// read it.
 public enum KeepReason: Hashable, Sendable {
     /// The field refuses autocorrection: it is secure, a URL, email, number or phone field, or
-    /// its traits turn autocorrection or spell checking off.
+    /// its traits turn autocorrection off.
     case fieldDisallows
     /// The word has a digit, `@`, `#`, `/`, or a full stop inside, or another character a word of
     /// plain letters does not have.
@@ -96,6 +96,8 @@ public enum KeepReason: Hashable, Sendable {
     case protectedWord
     /// A capital letter in the middle of a sentence: a name.
     case capitalMidSentence
+    /// Slang, an abbreviation or a word drawn out for effect (`ChatWords`).
+    case deliberate
     /// The decoder found nothing.
     case noCandidate
     /// What was typed is the decoder's best reading.
@@ -107,6 +109,89 @@ public enum KeepReason: Hashable, Sendable {
     case neverVolunteered
     /// The owner refused this fix.
     case rejected
+    /// The owner turned autocorrect off (`AutocorrectLevel.off`).
+    case turnedOff
+}
+
+/// How willing autocorrect is to change a word: the owner's setting (Settings → Typing →
+/// Autocorrect). Each level is a set of policy thresholds and decoder penalties; `normal` is the
+/// tuned baseline, and the other levels step down or up from there. Added 2026-11-28 so the owner
+/// can dial autocorrect closer to the stock keyboard's willingness to fix slips.
+public enum AutocorrectLevel: String, CaseIterable, Sendable {
+    /// Nothing is changed, not even a contraction's apostrophe.
+    case off
+    /// Only clear slips: stricter bars and higher neighbour-substitution cost.
+    case light
+    /// The tuned baseline.
+    case normal
+    /// Takes a likelier word on a smaller margin, and also decodes words whose taps were lost
+    /// (for example after moving the cursor or backspacing into an earlier word).
+    case strong
+    /// Close to always taking the decoder's best reading, as the stock keyboard does.
+    case max
+
+    public var isOn: Bool { self != .off }
+
+    /// The policy's bars at this level.
+    public var thresholds: AutocorrectPolicy.Thresholds {
+        var thresholds = AutocorrectPolicy.Thresholds.tuned
+        switch self {
+        case .off, .normal:
+            break
+        case .light:
+            thresholds.unknownPosterior = 0.8
+            thresholds.unknownRatio = 5.0
+            thresholds.guessMargin = .infinity
+            thresholds.knownPosterior = 0.995
+            thresholds.knownMargin = 4.5
+            thresholds.rareShortMargin = 4.5
+            thresholds.chatFloor = .infinity
+            thresholds.reviseKnownMargin = 5
+            thresholds.reviseGuessMargin = 2
+        case .strong:
+            thresholds.unknownPosterior = 0.45
+            thresholds.unknownRatio = 1.5
+            thresholds.knownPosterior = 0.92
+            thresholds.knownMargin = 2.5
+            thresholds.reviseKnownMargin = 3.2
+            thresholds.reviseGuessMargin = 0.7
+        case .max:
+            thresholds.unknownPosterior = 0.35
+            thresholds.unknownRatio = 1.15
+            thresholds.knownPosterior = 0.88
+            thresholds.knownMargin = 2
+            thresholds.reviseKnownMargin = 2.5
+            thresholds.reviseGuessMargin = 0.4
+        }
+        return thresholds
+    }
+
+    /// The decoder's penalties at this level. A tap read as the key beside it is the slip the
+    /// owner meets most ("tk" for "to"); cheaper here, the decoder believes it more readily.
+    public var configuration: TapDecoder.Configuration {
+        var configuration = TapDecoder.Configuration.tuned
+        switch self {
+        case .off, .normal:
+            break
+        case .light:
+            configuration.substitutionPenalty = 5.5
+            configuration.shortSubstitutionPenalty = 5.5
+        case .strong:
+            configuration.substitutionPenalty = 2.5
+        case .max:
+            configuration.substitutionPenalty = 2.0
+        }
+        return configuration
+    }
+
+    /// Whether a word whose taps were lost (the host changed the text, the cursor moved, the word
+    /// was typed before the keyboard appeared, or part of it was deleted and retyped) is decoded
+    /// from its letters as if each missing tap landed on its key's centre.
+    ///
+    /// Every level that corrects does. While only the two highest did, a word whose taps were lost
+    /// was silently never corrected, which looked random from outside (0 of 103 such words in
+    /// `ContextCorrectionBench`, 2026-12-30).
+    public var decodesWithoutTaps: Bool { isOn }
 }
 
 /// What autocorrect does with the word just finished.
@@ -136,10 +221,33 @@ public enum AutocorrectPolicy {
         public var unknownPosterior = 0.6
         /// ...and at least this many times the runner-up's.
         public var unknownRatio = 2.5
+        /// ...or, when several words are about as likely, the best of them beats the letters as typed by
+        /// this many nats. A string that is clearly no word is never what was meant, and a guess
+        /// between "while" and "white" is right more often than "whie"; the word after it can still
+        /// change it (`Autocorrector.revise`).
+        public var guessMargin = 2.5
         /// For a typed word that is a word: the posterior must reach this much...
         public var knownPosterior = 0.97
         /// ...with at most this many edits between what was typed and the replacement.
         public var knownMaxEdits = 1
+        /// The same two when the language model has read the sentence: how many nats a word must
+        /// beat the typed word by, and how many edits it may be away. A mixed-up word ("their") is
+        /// any number of edits away.
+        public var knownMargin = 3.2
+        public var sentenceMaxEdits = 2
+        /// The margin for a typed word of at most `shortLength` letters that is rare (a log10 frequency
+        /// under `rareShortFloor`): "je" and "hr" are in the list and are seldom meant.
+        public var rareShortMargin = 2.0
+        public var rareShortFloor: Float = -3.7
+        public var shortLength = 3
+        /// A short chat word ("yo") gives way to a neighbouring word only when the sentence makes that
+        /// word score at least this, which is to say that it was as good as expected there.
+        public var chatFloor = -8.0
+        /// How many nats a second look at the word before must gain, now that the word after it is
+        /// known: for a word that was typed right as far as spelling goes...
+        public var reviseKnownMargin = 4.0
+        /// ...and for one that was no word, or that autocorrect had already guessed at.
+        public var reviseGuessMargin = 1.0
 
         public init() {}
 
@@ -157,6 +265,7 @@ public enum AutocorrectPolicy {
     ///     lexicon or the Murmur dictionary (`UserLexicon.knowledge(of:model:)`).
     ///   - position: whether the word starts a sentence (`SentencePosition.of(textBeforeWord:)`).
     ///   - rejections: the fixes the owner has refused.
+    ///   - knowsSentence: the decoding was made with the language model's reading of the sentence.
     public static func decide(
         typed: String,
         decoding: TapDecoder.Decoding,
@@ -165,7 +274,8 @@ public enum AutocorrectPolicy {
         position: SentencePosition,
         rejections: RejectionSet,
         model: TypingModel,
-        thresholds: Thresholds = .tuned
+        thresholds: Thresholds = .tuned,
+        knowsSentence: Bool = false
     ) -> AutocorrectDecision {
         guard allows(field) else { return .keep(.fieldDisallows) }
         guard isPlainWord(typed) else { return .keep(.notAPlainWord) }
@@ -178,7 +288,10 @@ public enum AutocorrectPolicy {
 
         // A contraction typed without its apostrophe always gets it, whatever the decoder thinks
         // and whatever the capital letter says, unless the owner has refused that very fix.
-        if !knowledge.inModel, let contraction = contraction(for: folded, model: model) {
+        // The word list holds some of the bare spellings ("shes"), but they are no words.
+        if !knowledge.inModel || bareContractions.contains(folded),
+            let contraction = contraction(for: folded, model: model)
+        {
             if rejections.isRejected(original: folded, replacement: contraction) { return .keep(.rejected) }
             return .replace(
                 Replacement(
@@ -187,17 +300,41 @@ public enum AutocorrectPolicy {
         }
 
         if typed.first?.isUppercase == true, position == .middle { return .keep(.capitalMidSentence) }
-        guard let top = decoding.top else { return .keep(.noCandidate) }
+        let isCommon = { (word: String) in (model.id(of: word).map(model.unigram) ?? -.infinity) >= ChatWords.commonFloor }
+        let isDeliberate = ChatWords.isDeliberate(folded, isCommon: isCommon)
+        // "yo" is meant, and it is also "to" with the first letter one key off. Only a neighbour hit
+        // counts here: "you" is always near, and leaving a letter out is how such words are made.
+        let rival = isDeliberate && knowsSentence && folded.count <= thresholds.shortLength
+            ? decoding.candidates.first {
+                [.substitution, .exact].contains($0.kind) && $0.score >= thresholds.chatFloor
+                    && UserLexicon.fold($0.text) != folded
+            } : nil
+        if isDeliberate, rival == nil { return .keep(.deliberate) }
+        guard let top = rival ?? decoding.top else { return .keep(.noCandidate) }
         if top.kind == .literal || UserLexicon.fold(top.text) == folded { return .keep(.typedIsBest) }
 
-        if knowledge.inModel {
+        if knowledge.inModel, knowsSentence {
+            let asTyped = decoding.candidates.first { UserLexicon.fold($0.text) == folded }
+            // Cutting a word that exists in two ("nightstand") takes twice the evidence, and so does
+            // taking a letter out of one ("hit"): a stray tap that makes a word is rare.
+            let isRareShort = folded.count <= thresholds.shortLength
+                && (model.id(of: folded).map(model.unigram) ?? -.infinity) < thresholds.rareShortFloor
+            let margin = top.kind == .split || top.kind == .insertion
+                ? 2 * thresholds.knownMargin : isRareShort ? thresholds.rareShortMargin : thresholds.knownMargin
+            guard let asTyped, top.score - asTyped.score >= margin,
+                top.kind == .mixedUp
+                    || editDistance(folded, UserLexicon.fold(top.text)) <= thresholds.sentenceMaxEdits
+            else { return .keep(.belowThreshold) }
+        } else if knowledge.inModel {
             guard top.posterior >= thresholds.knownPosterior,
                 editDistance(folded, UserLexicon.fold(top.text)) <= thresholds.knownMaxEdits
             else { return .keep(.belowThreshold) }
         } else {
             let runnerUp = decoding.candidates.dropFirst().first?.posterior ?? 0
-            guard top.posterior >= thresholds.unknownPosterior,
-                top.posterior >= thresholds.unknownRatio * runnerUp
+            let asTyped = decoding.candidates.first { $0.kind == .literal }?.score ?? -.infinity
+            guard
+                top.posterior >= thresholds.unknownPosterior && top.posterior >= thresholds.unknownRatio * runnerUp
+                    || top.score - asTyped >= thresholds.guessMargin
             else { return .keep(.belowThreshold) }
         }
         // Autocorrect never turns a typo into a word the strip would not volunteer, however near;
@@ -216,13 +353,22 @@ public enum AutocorrectPolicy {
 
     // MARK: - Rules
 
+    /// Contractions without their apostrophe that are nothing else. "its", "were", "well", "ill",
+    /// "id", "wed", "shed", "hell", "shell", "lets", "wont" and "cant" are words too, so the
+    /// sentence decides those (`MixedUpWords`).
+    static let bareContractions: Set<String> = [
+        "hes", "shes", "whats", "thats", "theres", "heres", "wheres", "whos", "hows", "whens", "whys",
+        "im", "ive", "youre", "youve", "youll", "youd", "theyre", "theyve", "theyll", "theyd", "weve",
+        "dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "werent", "hasnt", "havent", "hadnt",
+        "couldnt", "wouldnt", "shouldnt", "aint", "itll", "itd", "thatll", "couldve", "wouldve", "shouldve",
+    ]
+
     /// Whether the field takes autocorrection at all. A web search field counts as ordinary text.
+    /// Spell checking is not asked about: that trait is the red underline's, and an app that turns
+    /// only the underline off still expects its words corrected.
     public static func allows(_ field: FieldTraits) -> Bool {
-        guard field.autocorrectionAllowed, field.spellCheckingAllowed, !field.isSecure else { return false }
-        switch field.keyboardKind {
-        case .default, .webSearch: return true
-        case .url, .email, .number, .decimal, .phone: return false
-        }
+        guard field.autocorrectionAllowed, !field.isSecure else { return false }
+        return field.keyboardKind.isProse
     }
 
     /// Letters and apostrophes only. A digit, `@`, `#`, `/`, a full stop inside the word or any

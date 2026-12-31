@@ -13,6 +13,8 @@ struct KeyPlaneState: Equatable {
     var returnTitle: String?
     /// The field gave return a job other than a new line, so it is drawn blue as on Apple's.
     var returnProminent = false
+    /// False while the field waits for text before return does anything: the key is dimmed.
+    var returnEnabled = true
     /// The strip above the plane, which the engine's coordinates include and this view does not.
     var stripHeight = DS.Keyboard.stripHeight
 }
@@ -105,7 +107,7 @@ final class KeyPlaneView: UIView {
         trailHost.zPosition = 1
         layer.addSublayer(trailHost)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitDisplayScale.self]) {
-            (view: KeyPlaneView, _) in view.reload()
+            (view: KeyPlaneView, _) in view.syncAppearance()
         }
     }
 
@@ -147,7 +149,7 @@ final class KeyPlaneView: UIView {
     }
 
     private func fill(for kind: KeyKind) -> UIColor {
-        if kind == .return, state.returnProminent { return resolved(DS.Keyboard.prominentUIKey) }
+        if kind == .return, state.returnProminent, state.returnEnabled { return resolved(DS.Keyboard.prominentUIKey) }
         if state.page == .numberPad {
             // Apple's pad fills only the digits; the slot beside 0 and delete show their glyph on
             // the board. The faint backing keeps them drawn so touches reach the keyboard.
@@ -159,9 +161,34 @@ final class KeyPlaneView: UIView {
         return resolved(DS.Keyboard.keyUIColor)
     }
 
+    /// The style the key layers were drawn in. Layers hold plain colours, so they follow a change
+    /// between light and dark only by being drawn again.
+    private var drawnStyle: UIUserInterfaceStyle?
+    private var drawnScale: CGFloat = 0
+
+    /// Draws the keys again if they were drawn for another style than the keyboard has now. iOS
+    /// draws an app in both styles for the app switcher when it is left, and the change back can go
+    /// by without a call while the keyboard is off screen: the keys then stayed white on a dark
+    /// keyboard until it was dismissed (the owner, 2026-12-30). So it is checked at every occasion
+    /// and not only on the trait's own notice.
+    func syncAppearance() {
+        updateTraitsIfNeeded()
+        guard drawnStyle != nil,
+            drawnStyle != traitCollection.userInterfaceStyle || drawnScale != traitCollection.displayScale
+        else { return }
+        reload()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        syncAppearance()
+    }
+
     /// Rebuilds every key. About thirty layers, and only on a page, shift, appearance or return
     /// key change, so it is cheaper than keeping each layer in step.
     private func reload() {
+        drawnStyle = traitCollection.userInterfaceStyle
+        drawnScale = traitCollection.displayScale
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for item in keyLayers { item.body.removeFromSuperlayer() }
@@ -205,11 +232,11 @@ final class KeyPlaneView: UIView {
             if state.page == .numberPad, let pad = numberPadGlyph(text, size: size) { return pad }
             let shown = display(text)
             let isLowercase = shown.count == 1 && shown.first.map { $0.isLetter && $0.isLowercase } == true
-            // A key that types a word (".com") is labelled like "123", not like a letter. Digits
+            // A key that types a word (".com") has its own smaller face. Digits
             // and symbols take the capitals' face: the stock keyboard sets them at its capital
             // height, and at the lowercase size they came out about 10% taller (2026-11-26).
             let font = shown.count > 1
-                ? DS.Keyboard.labelUIFont
+                ? DS.Keyboard.wordKeyUIFont
                 : shown == "•" ? DS.Keyboard.bulletUIFont
                 : isLowercase ? DS.Keyboard.letterUIFont : DS.Keyboard.capitalLetterUIFont
             return textLayer(shown, font: font, color: label, size: size)
@@ -226,11 +253,11 @@ final class KeyPlaneView: UIView {
         case .space:
             return nil
         case .return:
-            let color = state.returnProminent ? resolved(DS.Keyboard.onProminentUIKey) : label
-            if let title = state.returnTitle {
-                return textLayer(title, font: DS.Keyboard.labelUIFont, color: color, size: size)
-            }
-            return iconLayer("return.left", color: color, size: size)
+            let color = !state.returnEnabled ? resolved(DS.Keyboard.disabledKeyLabelUIColor)
+                : state.returnProminent ? resolved(DS.Keyboard.onProminentUIKey) : label
+            guard let title = state.returnTitle else { return iconLayer("return.left", color: color, size: size) }
+            if let symbol = Self.returnSymbols[title] { return iconLayer(symbol, color: color, size: size) }
+            return textLayer(title, font: DS.Keyboard.labelUIFont, color: color, size: size)
         case .pageSwitch(let page):
             let title = switch page {
             case .letters: "ABC"
@@ -241,11 +268,20 @@ final class KeyPlaneView: UIView {
             let font = page == .symbols ? DS.Keyboard.symbolsSwitchUIFont : DS.Keyboard.labelUIFont
             return textLayer(title, font: font, color: label, size: size)
         case .emoji:
-            return iconLayer("face.smiling", color: label, size: size)
+            return iconLayer(Self.emojiSymbol, color: label, size: size)
         case .globe:
             return iconLayer("globe", color: label, size: size)
         }
     }
+
+    /// The stock emoji key's grinning face, or the smiling one on an iOS without it.
+    private static let emojiSymbol = UIImage(systemName: "face.grinning") == nil ? "face.smiling" : "face.grinning"
+
+    /// iOS 26 draws the return key's job as a symbol where it used to write the word.
+    private static let returnSymbols: [String: String] = [
+        "send": "arrow.up", "go": "arrow.right", "join": "arrow.right", "search": "magnifyingglass",
+        "done": "checkmark", "next": "chevron.right", "continue": "chevron.right",
+    ]
 
     /// The stock letters under each digit of the number pad.
     private static let numberPadLetters: [String: String] = [
@@ -442,6 +478,7 @@ final class KeyPlaneView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        syncAppearance()
         for touch in ordered(touches) {
             let id = nextTouchID
             nextTouchID += 1
@@ -617,10 +654,10 @@ final class KeyPlaneView: UIView {
     /// Shows the key's pop-up, or the accent row when `alternates` is not empty, as one shape on
     /// the host's layer. `selected` is the highlighted accent, nil when the finger left the row.
     func showPopup(
-        _ kind: KeyKind, alternates: [String], selected: Int?, growsLeftward: Bool,
-        cellWidth: CGFloat
+        _ kind: KeyKind, alternates: [String], selected: Int?, row: TypingEngine.AccentRow
     ) {
         hidePopup()
+        // Entry cells are in the plane's x, which is the host's: both span the keyboard's width.
         // A pop-up is one large glyph; a key that types a word (".com") does not fit one.
         if alternates.isEmpty, (kind.characterValue?.count ?? 1) > 1 { return }
         guard let host = popupHost, let frame = state.frames.first(where: { $0.kind == kind })
@@ -632,9 +669,7 @@ final class KeyPlaneView: UIView {
         if alternates.isEmpty {
             addPreview(for: kind, key: key, bounds: host.bounds, to: container)
         } else {
-            addAccentRow(
-                alternates, selected: selected, key: key, bounds: host.bounds,
-                growsLeftward: growsLeftward, cellWidth: cellWidth, to: container)
+            addAccentRow(alternates, selected: selected, key: key, bounds: host.bounds, row: row, to: container)
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -712,35 +747,39 @@ final class KeyPlaneView: UIView {
             popupText(glyph, font: DS.Keyboard.popupUIFont, color: DS.Keyboard.keyLabelUIColor, in: head))
     }
 
-    /// The accent row: one rounded bar above the key with a cell per accent. Entry 0 is the
-    /// cell nearest the key, so a row that grows leftward lists its entries right to left.
+    /// The accent row: one rounded bar above the key with a cell per entry, where the engine put
+    /// them (`TypingEngine.accentRow`), so the cell drawn under the finger is the one it chooses.
     private func addAccentRow(
         _ alternates: [String], selected: Int?, key: CGRect, bounds: CGRect,
-        growsLeftward: Bool, cellWidth: CGFloat, to container: CALayer
+        row: TypingEngine.AccentRow, to container: CALayer
     ) {
-        let total = cellWidth * CGFloat(alternates.count)
-        var left = growsLeftward ? key.maxX - total : key.minX
-        left = min(max(left, bounds.minX), max(bounds.maxX - total, bounds.minX))
-        let top = max(key.minY - DS.Keyboard.popupHeight, bounds.minY)
-        let row = CGRect(x: left, y: top, width: total, height: key.minY - top)
-        let bar = UIBezierPath(roundedRect: row, cornerRadius: DS.Keyboard.keyRadius)
+        let lines = CGFloat(row.lines)
+        let top = max(key.minY - DS.Keyboard.popupHeight * lines, bounds.minY)
+        let height = (key.minY - top) / lines
+        let padding = DS.Keyboard.accentBarPadding
+        let bar = UIBezierPath(
+            roundedRect: CGRect(x: row.minX, y: top, width: row.maxX - row.minX, height: height * lines)
+                .insetBy(dx: -padding, dy: 0),
+            cornerRadius: DS.Keyboard.accentBarRadius)
         container.addSublayer(shape(bar, color: DS.Keyboard.popupUIFill, shadow: true))
 
-        for (index, accent) in alternates.enumerated() {
-            let x = growsLeftward ? left + total - CGFloat(index + 1) * cellWidth : left + CGFloat(index) * cellWidth
-            let cell = CGRect(x: x, y: row.minY, width: cellWidth, height: row.height)
+        for (index, accent) in alternates.enumerated() where index < row.columns.count {
+            let column = row.cell(index)
+            let cell = CGRect(
+                x: column.minX, y: key.minY - height * CGFloat(row.line(index) + 1), width: column.width,
+                height: height)
             let isSelected = index == selected
             if isSelected {
                 let inset = DS.Keyboard.popupCellInset
                 let highlight = UIBezierPath(
                     roundedRect: cell.insetBy(dx: inset, dy: inset),
-                    cornerRadius: max(DS.Keyboard.keyRadius - inset, 0))
+                    cornerRadius: DS.Keyboard.keyRadius)
                 container.addSublayer(shape(highlight, color: DS.Keyboard.popupSelectedUIFill, shadow: false))
             }
             container.addSublayer(
                 popupText(
-                    accent, font: DS.Keyboard.accentUIFont,
-                    color: isSelected ? DS.Keyboard.popupSelectedUILabel : DS.Keyboard.keyLabelUIColor,
+                    accent, font: accent.count > 1 ? DS.Keyboard.wordKeyUIFont : DS.Keyboard.accentUIFont,
+                    color: DS.Keyboard.keyLabelUIColor,
                     in: cell))
         }
     }

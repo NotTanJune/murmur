@@ -7,11 +7,45 @@ import SwiftUI
 /// way deeper (the model's page from Dictation), so nothing is set in two places.
 struct SettingsView: View {
     @State private var settings = Settings.shared
+    /// Remembers the chosen strength while toggled off during this session.
+    @State private var lastActiveStrength: AutocorrectStrength = .normal
+    @State private var isConfirmingErase = false
+
+    /// The keyboard forgets at its next appearance; the file goes now.
+    private func eraseLearning() {
+        MurmurEnvironment.defaults.set(Date().timeIntervalSinceReferenceDate, forKey: TypingFiles.erasedAtKey)
+        try? FileManager.default.removeItem(at: MurmurEnvironment.storageRoot.appendingPathComponent(TypingFiles.learned))
+    }
 
     var body: some View {
         NavigationStack {
             PhonePage(title: "Settings") {
                 Card(title: "Typing") {
+                    ToggleRow(
+                        title: "Autocorrect",
+                        isOn: Binding(
+                            get: { settings.autocorrectStrength != .off },
+                            set: { isOn in
+                                if isOn {
+                                    settings.autocorrectStrength = lastActiveStrength == .off ? .normal : lastActiveStrength
+                                } else {
+                                    if settings.autocorrectStrength != .off {
+                                        lastActiveStrength = settings.autocorrectStrength
+                                    }
+                                    settings.autocorrectStrength = .off
+                                }
+                            }
+                        )
+                    )
+                    if settings.autocorrectStrength != .off {
+                        ChoiceRow(
+                            title: "Strength",
+                            note: settings.autocorrectStrength.summary,
+                            options: AutocorrectStrength.activeCases,
+                            selection: $settings.autocorrectStrength,
+                            name: \.displayName
+                        )
+                    }
                     ToggleRow(title: "Swipe typing", isOn: $settings.swipeTyping)
                     if settings.swipeTyping {
                         ChoiceRow(
@@ -23,6 +57,18 @@ struct SettingsView: View {
                     }
                     ToggleRow(title: "Smart predictions", isOn: $settings.smartPredictions)
                     ToggleRow(title: "Auto-capitalisation", isOn: $settings.autoCapitalise)
+                    ToggleRow(
+                        title: "Learn from my typing",
+                        note: "Words and phrases you type and dictate, kept on this phone. Password, address and search fields are skipped.",
+                        isOn: $settings.keyboardLearning
+                    )
+                    Button("Erase what it learned", role: .destructive) { isConfirmingErase = true }
+                        .buttonStyle(KeyButtonStyle(kind: .secondary))
+                        .confirmationDialog(
+                            "Erase what the keyboard learned?", isPresented: $isConfirmingErase, titleVisibility: .visible
+                        ) {
+                            Button("Erase", role: .destructive) { eraseLearning() }
+                        }
                 }
                 // Turning it on is also how to try again after the model stopped the keyboard:
                 // the keyboard never clears its own markers.
@@ -83,9 +129,10 @@ struct SettingsView: View {
 }
 
 /// A choice with a handful of options, as a titled row inside a card: the title in the rows'
-/// own type, the chips under it.
+/// own type, the chips under it, and an optional note beneath.
 private struct ChoiceRow<Option: Hashable>: View {
     let title: String
+    var note: String?
     let options: [Option]
     @Binding var selection: Option
     let name: (Option) -> String
@@ -96,6 +143,9 @@ private struct ChoiceRow<Option: Hashable>: View {
                 .font(DS.Font.bodyEmphasis)
                 .foregroundStyle(DS.Color.ink)
             ChoiceKeys(options: options, selection: $selection, title: name)
+            if let note {
+                Note(text: note)
+            }
         }
     }
 }

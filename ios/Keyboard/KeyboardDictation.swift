@@ -63,9 +63,9 @@ final class KeyboardDictation {
     /// plane's shift state. Asking spends a one-shot shift, as a typed capital does. Set by the
     /// view controller to `TypingController.takeShiftForDictation`.
     @ObservationIgnored var takeShift: () -> Bool = { false }
-    /// Called right after a dictation is typed, so the shift key and the suggestion strip read
-    /// the new text. Set by the view controller.
-    @ObservationIgnored var onTextInserted: () -> Void = {}
+    /// Called with a dictation right after it is typed, so the shift key and the suggestion strip read
+    /// the new text and its words are counted. Set by the view controller.
+    @ObservationIgnored var onTextInserted: (String) -> Void = { _ in }
 
     @ObservationIgnored private var gesture = HoldGesture()
     @ObservationIgnored private let microphone: WebMicrophone
@@ -1122,7 +1122,7 @@ final class KeyboardDictation {
             output = " " + output
         }
         proxy.insertText(output)
-        onTextInserted()
+        onTextInserted(output)
         return Date()
     }
 }

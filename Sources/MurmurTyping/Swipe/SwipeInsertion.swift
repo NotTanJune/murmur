@@ -115,13 +115,13 @@ public enum SwipeInsertion {
         return first.uppercased() + word.dropFirst()
     }
 
-    /// The strip's cells for a swipe's other readings: the best in the centre and the runner-up on
-    /// the left, as the strip lays out its predictions.
+    /// The strip's cells after a swipe: the word that was typed stays in the centre, where its preview
+    /// stood, with the two best other readings on either side. Until 2026-12-31 the best *other*
+    /// reading was in the centre, which read as the keyboard knowing the right word and not typing it.
+    /// Empty when there is no other reading.
     public static func stripCells(for offer: SwipeOffer) -> [Suggestion] {
-        let cells = offer.alternatives.map { Suggestion(text: $0, kind: .correction) }
-        guard cells.count >= 2 else { return cells }
-        var slots = [cells[1], cells[0]]
-        if cells.count >= 3 { slots.append(cells[2]) }
-        return slots
+        let others = offer.alternatives.map { Suggestion(text: $0, kind: .correction) }
+        guard let best = others.first else { return [] }
+        return [best, Suggestion(text: offer.word, kind: .correction)] + others.dropFirst().prefix(1)
     }
 }

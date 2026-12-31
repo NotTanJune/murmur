@@ -595,6 +595,11 @@ public enum DS {
         public static let autocorrectPillStartScale: CGFloat = 0.92
         public static let autocorrectPillSpring = SwiftUI.Animation.spring(response: 0.28, dampingFraction: 0.86)
 
+        // MARK: The trackpad's lines
+        /// A guess at the margins beside the host's text, which a keyboard cannot see. Only a
+        /// paragraph that wraps uses it.
+        public static let hostTextMargins: CGFloat = 40
+
         // MARK: Pop-ups
         /// The key pop-up is the keycap widened by this factor, drawn above it.
         public static let popupWidthScale: CGFloat = 1.5
@@ -603,11 +608,17 @@ public enum DS {
         public static let popupNeckRadius: CGFloat = 10
         /// The accent row's selected cell is inset from the row by this much.
         public static let popupCellInset: CGFloat = 3
+        /// The accent row's ground reaches this far past its first and last cell, and its corners.
+        public static let accentBarPadding: CGFloat = 10
+        public static let accentBarRadius: CGFloat = 22
         #if canImport(UIKit)
         public static let popupUIFont = UIFont.systemFont(ofSize: 30)
         public static let accentUIFont = UIFont.systemFont(ofSize: 24)
+        /// A word on a key or in an accent row (".com"). At 18 pt it is wider than its key on a
+        /// 375 pt phone with the globe.
+        public static let wordKeyUIFont = UIFont.systemFont(ofSize: 16)
         /// The key plane's faces: letters at 24.5 pt (the stock x-height is 12.3 pt, 1.1 times
-        /// the old 22.5 pt face's), labels (`123`, `return`) at 16 pt.
+        /// the old 22.5 pt face's), labels (`123`) at 18 pt.
         public static let letterUIFont = UIFont.systemFont(ofSize: 24.5)
         /// Capital letters on the keys. The stock keyboard sets its keys in SF Compact, which
         /// apps cannot ask for and may not bundle: capitals at about 23 pt, lowercase at about
@@ -634,7 +645,8 @@ public enum DS {
         /// directly.
         public static let capitalLetterWidthAxis = 0x7764_7468
         public static let capitalLetterWidth: CGFloat = 90
-        public static let labelUIFont = UIFont.systemFont(ofSize: 16)
+        /// `123` and `ABC`: the stock `123` is 82 by 40 px at 3x (2026-12-30), 18 pt.
+        public static let labelUIFont = UIFont.systemFont(ofSize: 18)
         /// `#+=` is set smaller than `123` on the stock keyboard: about 83% of its width,
         /// measured from the owner's screenshots on 2026-11-26.
         public static let symbolsSwitchUIFont = UIFont.systemFont(ofSize: 13.25)
@@ -713,6 +725,8 @@ public enum DS {
             })
         /// The key plane's glyphs.
         public static let keyLabelUIColor = UIColor.label
+        /// Return's glyph while the field is empty and asks return to wait for text.
+        public static let disabledKeyLabelUIColor = UIColor.tertiaryLabel
         /// One layer of the swipe trail: the m's orange (`wordmark`), as the owner asked on
         /// 2026-11-25, at `swipeTrailLayerOpacity` on dark keys and `swipeTrailLayerOpacityLight`
         /// on white ones, where the pale orange needs more to show.
@@ -722,12 +736,12 @@ public enum DS {
                 alpha: $0.userInterfaceStyle == .dark ? swipeTrailLayerOpacity : swipeTrailLayerOpacityLight)
         }
         /// The pop-up over a pressed key: the key's own colour in light, a little lighter than a
-        /// key in dark so it reads as lifted. The accent row's chosen cell is the system blue.
+        /// key in dark so it reads as lifted. The accent row's chosen cell is a grey step
+        /// from it, as on iOS 26 (seen on the owner's iPhone, 2026-12-30; light is inferred).
         public static let popupUIFill = UIColor {
             $0.userInterfaceStyle == .dark ? UIColor(white: 0.36, alpha: 1) : .white
         }
-        public static let popupSelectedUIFill = UIColor.systemBlue
-        public static let popupSelectedUILabel = UIColor.white
+        public static let popupSelectedUIFill = UIColor.label.withAlphaComponent(0.18)
         /// The shadow under a pop-up. A pop-up floats over the keys, which is the one place a
         /// shadow is allowed; its radius and offset are `DS.Shadow`.
         public static let popupShadowUIColor = UIColor(DS.Color.shadow)

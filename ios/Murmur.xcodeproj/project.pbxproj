@@ -31,6 +31,7 @@
 		37DAE145E9CFB54CE70E6DE7 /* HapticPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FE5BA353AD8379FA4DFBBAF /* HapticPlayer.swift */; };
 		394DC21E4ADEAFA03ED8628E /* LicencesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5228D240776177D7572CA1C1 /* LicencesView.swift */; };
 		3EC85E110CD28B6DC22071BF /* MurmurDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 46A5889A52A8B6301FAC3C74 /* MurmurDesign */; };
+		43ECEAE66AE36A4FCAEA2F8C /* TypingFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80E8092B33287110FEA3274 /* TypingFiles.swift */; };
 		45D3ED531B23908012FCEC65 /* SetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ADBBC8678DD81ED11ACAF7C /* SetupView.swift */; };
 		48BC99FB2C5937FA6F985D24 /* PhoneEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 948F6A3F144F06B9915ED311 /* PhoneEnvironment.swift */; };
 		601461B10C67E87B3B13F988 /* KeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B806E79B87FA2CD3DA1A5B73 /* KeyboardView.swift */; };
@@ -42,7 +43,9 @@
 		81474BB2EB1913E25CE34348 /* TypingLM in Resources */ = {isa = PBXBuildFile; fileRef = 0E40D5940BB43BDC696CEC24 /* TypingLM */; };
 		825789AD2D5BDDB0368377C6 /* OFL-EBGaramond.txt in Resources */ = {isa = PBXBuildFile; fileRef = BD56B9CFEDFC01EEF1151388 /* OFL-EBGaramond.txt */; };
 		85D49F3E1052BF98F55A0BDF /* Fraunces-Italic[SOFT,WONK,opsz,wght].ttf in Resources */ = {isa = PBXBuildFile; fileRef = 2EAF84E0E2C431BF6C134B98 /* Fraunces-Italic[SOFT,WONK,opsz,wght].ttf */; };
+		936737B99C917E213BB0286F /* TypingFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80E8092B33287110FEA3274 /* TypingFiles.swift */; };
 		A1DA459A6DB96E830A0D95CF /* KeyboardStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ACB8CFB89DB99B343A585E5 /* KeyboardStatus.swift */; };
+		A925E5244E222CC85677D6FE /* TypingLearner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F2B70BBFE599E8DEF36E60A /* TypingLearner.swift */; };
 		C50636D3C218B0882040FE74 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31985D17A48C0DE2D931F5F7 /* SettingsView.swift */; };
 		CFC6312F6BF4B81C29226FCE /* MurmurPhoneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80051BCE7D8D7FDB936C586D /* MurmurPhoneApp.swift */; };
 		D4BB1D5042988A06EB9976BF /* Figtree[wght].ttf in Resources */ = {isa = PBXBuildFile; fileRef = 8D7B74B437D59CA05B2641AA /* Figtree[wght].ttf */; };
@@ -106,6 +109,7 @@
 		38A18EA29BB2B0F49BD4945B /* OFL-Figtree.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "OFL-Figtree.txt"; sourceTree = "<group>"; };
 		38A4350D83E1A6351A1DB741 /* EmojiSearchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmojiSearchModel.swift; sourceTree = "<group>"; };
 		4AA1F9C6111308F82B26A3C2 /* default-dictionary.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "default-dictionary.txt"; sourceTree = "<group>"; };
+		4F2B70BBFE599E8DEF36E60A /* TypingLearner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypingLearner.swift; sourceTree = "<group>"; };
 		5228D240776177D7572CA1C1 /* LicencesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicencesView.swift; sourceTree = "<group>"; };
 		697F8E24A3BB0202F08C8482 /* WebMicrophone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebMicrophone.swift; sourceTree = "<group>"; };
 		6FCE543F0B78AAC0F91E61D8 /* SuggestionStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuggestionStrip.swift; sourceTree = "<group>"; };
@@ -128,6 +132,7 @@
 		B3C1BE603771B0CA97D95936 /* RunEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunEditor.swift; sourceTree = "<group>"; };
 		B4857FB9F00935F0B10E0D71 /* murmur */ = {isa = PBXFileReference; lastKnownFileType = folder; name = murmur; path = ..; sourceTree = SOURCE_ROOT; };
 		B806E79B87FA2CD3DA1A5B73 /* KeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardView.swift; sourceTree = "<group>"; };
+		B80E8092B33287110FEA3274 /* TypingFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypingFiles.swift; sourceTree = "<group>"; };
 		BD56B9CFEDFC01EEF1151388 /* OFL-EBGaramond.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "OFL-EBGaramond.txt"; sourceTree = "<group>"; };
 		C01E3D62CD322B0FC73D899F /* MurmurKeyboard.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MurmurKeyboard.entitlements; sourceTree = "<group>"; };
 		C97162CCF31B94BBAE1B50B5 /* HistoryPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryPanel.swift; sourceTree = "<group>"; };
@@ -197,6 +202,7 @@
 			children = (
 				2ACB8CFB89DB99B343A585E5 /* KeyboardStatus.swift */,
 				948F6A3F144F06B9915ED311 /* PhoneEnvironment.swift */,
+				B80E8092B33287110FEA3274 /* TypingFiles.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -295,6 +301,7 @@
 				2B8AF08F9AD5A257066DEFAD /* SmartPredictions.swift */,
 				6FCE543F0B78AAC0F91E61D8 /* SuggestionStrip.swift */,
 				9F203DF04CD60E76AC213145 /* TypingController.swift */,
+				4F2B70BBFE599E8DEF36E60A /* TypingLearner.swift */,
 				697F8E24A3BB0202F08C8482 /* WebMicrophone.swift */,
 			);
 			path = Keyboard;
@@ -459,6 +466,8 @@
 				337E851509D40F5F69290C63 /* SmartPredictions.swift in Sources */,
 				3128CC2718B1C26352078B7F /* SuggestionStrip.swift in Sources */,
 				F433394AB0A169CD1FC40258 /* TypingController.swift in Sources */,
+				936737B99C917E213BB0286F /* TypingFiles.swift in Sources */,
+				A925E5244E222CC85677D6FE /* TypingLearner.swift in Sources */,
 				F2BD34DA200CB5289D0D7461 /* WebMicrophone.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -481,6 +490,7 @@
 				C50636D3C218B0882040FE74 /* SettingsView.swift in Sources */,
 				45D3ED531B23908012FCEC65 /* SetupView.swift in Sources */,
 				034B211916DFF631B3E6F66C /* TrainingView.swift in Sources */,
+				43ECEAE66AE36A4FCAEA2F8C /* TypingFiles.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

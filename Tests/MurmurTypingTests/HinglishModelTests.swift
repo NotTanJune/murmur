@@ -43,6 +43,20 @@ import Testing
             }
             #expect(replacement.text == fix, "\(typo) became \(replacement.text)")
         }
+        // At strong, neighbour slips like "tk" become "to" even without a strong bigram (beating
+        // Hinglish omission "tak"), and "ok" stays "ok" rather than flipping to Hindi "ko".
+        var strong = Autocorrector(model: fixture.model, lettersFrames: fixture.frames)
+        strong.setLevel(.strong)
+        for (text, typed, expected) in [("tk", "tk", "to"), ("about tk", "tk", "to"), ("want tk", "tk", "to")] {
+            var tracker = WordTapTracker()
+            for tap in fixture.taps(typed) { tracker.append(letter: tap.key.characterValue!, at: tap.point) }
+            #expect(
+                strong.evaluate(textBefore: text, tracker: tracker, field: .standard)?.replacement?.text == expected,
+                "\(text)")
+        }
+        var okTracker = WordTapTracker()
+        for tap in fixture.taps("ok") { okTracker.append(letter: tap.key.characterValue!, at: tap.point) }
+        #expect(strong.evaluate(textBefore: "ok", tracker: okTracker, field: .standard)?.replacement == nil)
     }
 
     @Test("Completions and pairs", .enabled(if: path != nil))

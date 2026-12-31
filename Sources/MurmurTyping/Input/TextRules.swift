@@ -4,6 +4,14 @@ import Foundation
 /// the text, so `TypingController` calls these after each effect and feeds the answer back (shift
 /// through `TypingEngine.setShift`, replacements as effects of its own).
 public enum TextRules {
+    /// The host's text with ordinary spaces. A web editor reports a space as a no-break space, at the
+    /// end of the text or everywhere, and every rule here and the check of the text (`WordTapTracker`)
+    /// compare spaces. The length does not change.
+    public static func plainSpaces(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { $0 == "\u{A0}" || $0 == "\u{202F}" }) else { return text }
+        return String(text.map { $0 == "\u{A0}" || $0 == "\u{202F}" ? " " : $0 })
+    }
+
     /// The longest gap between two spaces that still counts as a double space.
     public static let doubleSpaceWindow: TimeInterval = 0.6
 

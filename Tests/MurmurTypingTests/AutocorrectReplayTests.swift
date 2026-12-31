@@ -332,6 +332,18 @@ import Testing
             case "unknownRatio": thresholds.unknownRatio = value
             case "knownPosterior": thresholds.knownPosterior = value
             case "knownMaxEdits": thresholds.knownMaxEdits = Int(value)
+            case "sentenceShare": configuration.sentenceShare = value
+            case "guess": thresholds.guessMargin = value
+            case "pieces": configuration.piecesShare = value
+            case "nonsense": configuration.literalLogPriorPerLetter = value
+            case "anagram": configuration.anagramPenalty = value
+            case "rescueWindow": configuration.rescueWindow = value
+            case "mixedUp": configuration.mixedUpPenalty = value
+            case "rescueMinTaps": configuration.rescueMinTaps = Int(value)
+            case "knownMargin": thresholds.knownMargin = value
+            case "sentenceMaxEdits": thresholds.sentenceMaxEdits = Int(value)
+            case "reviseKnown": thresholds.reviseKnownMargin = value
+            case "reviseGuess": thresholds.reviseGuessMargin = value
             default: print("REPLAY unknown tuning knob \(parts[0])")
             }
         }
