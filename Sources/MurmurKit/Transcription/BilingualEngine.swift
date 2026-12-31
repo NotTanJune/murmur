@@ -11,7 +11,8 @@ import Foundation
 public actor BilingualEngine: TranscriptionEngine {
     private let english: any TranscriptionEngine
     private let mixed: any TranscriptionEngine
-    private let holdsHindi: @Sendable (String) -> Bool
+    /// Asked with the second engine's text and the first one's.
+    private let holdsHindi: @Sendable (String, String) -> Bool
     private let patience: Duration
     private let hindiPatience: Duration
 
@@ -28,7 +29,7 @@ public actor BilingualEngine: TranscriptionEngine {
     public init(
         english: any TranscriptionEngine, mixed: any TranscriptionEngine,
         patience: Duration = .milliseconds(350), hindiPatience: Duration = .seconds(3),
-        holdsHindi: @escaping @Sendable (String) -> Bool = { Hinglish.isIn($0) }
+        holdsHindi: @escaping @Sendable (String, String) -> Bool = { Hinglish.isIn($0, english: $1) }
     ) {
         self.english = english
         self.mixed = mixed
@@ -128,11 +129,11 @@ public actor BilingualEngine: TranscriptionEngine {
     private func settle(session: Int, english: String) async -> String? {
         let start = ContinuousClock.now
         while session == self.session, !mixedIsDone {
-            let limit = holdsHindi(mixedText) ? hindiPatience : patience
+            let limit = holdsHindi(mixedText, english) ? hindiPatience : patience
             guard ContinuousClock.now - start < limit else { break }
             try? await Task.sleep(for: .milliseconds(10))
         }
-        guard session == self.session, holdsHindi(mixedText) else { return nil }
+        guard session == self.session, holdsHindi(mixedText, english) else { return nil }
         if !mixedIsWhole {
             func words(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
             guard Double(words(mixedText)) >= 0.7 * Double(words(english)) else { return nil }

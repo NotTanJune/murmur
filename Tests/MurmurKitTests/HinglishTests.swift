@@ -20,6 +20,21 @@ struct HinglishTests {
     ])
     func english(_ text: String) { #expect(!Hinglish.isIn(text)) }
 
+    @Test("The keyboard's list finds Hindi that the short lists do not know")
+    func byList() {
+        let list: Set<String> = ["fir", "batao", "dost", "tiktok", "rahul", "priya", "mein", "aur", "crypto"]
+        func isIn(_ text: String, english: String = "") -> Bool { Hinglish.isIn(text, english: english, isHindiWord: list.contains) }
+        #expect(isIn("fir batao dost"))
+        #expect(!Hinglish.isIn("fir batao dost"))
+        #expect(!isIn("open tiktok"))
+        #expect(!isIn("tell Rahul and Priya"))
+        // Both engines heard them, so they are no Hindi.
+        #expect(!isIn("the crypto ad on tiktok", english: "The crypto ad on TikTok."))
+        #expect(!isIn("aur the chicken low mein please", english: "Order the chicken lo mein please."))
+        // Two in a long English text.
+        #expect(!isIn("the crypto ad on tiktok " + String(repeating: "is what they said about it ", count: 5)))
+    }
+
     @Test("Hindi takes its usual spelling and loses stray capitals")
     func tidied() {
         #expect(Hinglish.tidy("yeh kaam nahin kar Raha") == "ye kaam nahi kar raha")

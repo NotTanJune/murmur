@@ -276,9 +276,13 @@ Bark's text unless the other heard Hindi (`Hinglish.isIn`), so there is no langu
 
 - **Why not `mul-IN` alone:** over the owner's 37 corrected recordings it has 7.6% word errors, Apple's English
   8.3%, Bark 3.8% (the corrections are edits of Bark's text, which favours it). While Bark is not ready `mul-IN` stands in.
-- **What counts as Hindi:** one word of `sure`, or two of `likely` ("Suno", a "bolo" tie and lo "mein" are English), of
-  which the second may be a verb or a word of `beside`; a long text needs more. `lookalikes` ("tab", "se", "bas") alone never
-  count. None of 114 English transcripts was taken for Hindi and 58 of 60 Hindi ones were; the lists were made looking at them.
+- **What counts as Hindi:** two words of the keyboard's own list, making up a tenth of the text (`isHindiWord`: the 8,000
+  words from Hindi tweets that `ios/TypingLM/en.mtm` has and the English list lacks), written in lowercase and not heard by
+  Bark too, because the list also holds names and "tiktok". Beside it stand short hand-made lists, all there is in a build
+  without that file and what finds a single word: one of `sure`, or two of `likely` ("Suno", a "bolo" tie and lo "mein" are
+  English). `lookalikes` ("tab", "se", "bas") alone never count. 59 of 60 Hindi transcripts are found and none of 114 English
+  ones; the short lists were made looking at them, the long one was not. Apple's `NLLanguageRecognizer` takes Hindi in Roman
+  letters for Indonesian.
 - **If the Hindi engine fails or never ends**, its text counts only when it is at least 0.7 as long as the English one: "yaar"
   once replaced a whole English sentence.
 - **The wait:** the second engine gets 350 ms after Bark, more only once it has heard Hindi. With two Apple engines

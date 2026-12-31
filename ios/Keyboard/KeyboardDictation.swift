@@ -72,6 +72,8 @@ final class KeyboardDictation {
     @ObservationIgnored var putRight: (String) -> String = { $0 }
     @ObservationIgnored var ownWords: @MainActor (Int) -> [String] = { _ in [] }
     @ObservationIgnored var uses: (String) -> Double = { _ in 0 }
+    /// Says which words are Hindi and not English, by the keyboard's word list.
+    @ObservationIgnored var isHindiWord: () -> @Sendable (String) -> Bool = { { _ in false } }
     /// Says which words are contacts or terms of the owner's; made anew for each dictation.
     @ObservationIgnored var isName: () -> (String) -> Bool = { { _ in false } }
     /// Apple's model for Hindi among English is installed and ready. One per process, like Bark.
@@ -585,8 +587,11 @@ final class KeyboardDictation {
         switch choice {
         case .bark:
             let bark = Self.makeBarkEngine(settings)
+            let isHindiWord = isHindiWord()
             engine = hearsHindi
-                ? BilingualEngine(english: bark, mixed: AppleSpeechEngine(locale: Hinglish.locale, dictionaryPhrases: phrases)) : bark
+                ? BilingualEngine(
+                    english: bark, mixed: AppleSpeechEngine(locale: Hinglish.locale, dictionaryPhrases: phrases),
+                    holdsHindi: { Hinglish.isIn($0, english: $1, isHindiWord: isHindiWord) }) : bark
             name = SpeechEngineChoice.barkClean.displayName
         case .apple:
             // Alone, the model that knows Hindi is as good at the owner's English as the English one.
@@ -969,7 +974,11 @@ final class KeyboardDictation {
             Self.log.error("\(hold.engineName, privacy: .public) transcription failed: \(error.localizedDescription, privacy: .public)")
         }
         var engineName = hold.engineName
-        if let both = hold.engine as? BilingualEngine, await both.usedMixed { engineName = "Apple (Hindi and English)" }
+        var heardHindi: Bool?
+        if let both = hold.engine as? BilingualEngine {
+            heardHindi = await both.usedMixed
+            if heardHindi == true { engineName = "Apple (Hindi and English)" }
+        }
         // Release to the engine's final text: the engine's tail, plus any setup the release
         // still waited on.
         let engineDoneAt = Date()
@@ -978,7 +987,7 @@ final class KeyboardDictation {
         let settings = Settings.shared
         // Hindi in Roman letters is only spelled and punctuated: a model that rewrites English would
         // translate it.
-        let isHindi = settings.dictationHindi && Hinglish.isIn(raw)
+        let isHindi = settings.dictationHindi && (heardHindi ?? Hinglish.isIn(raw, isHindiWord: isHindiWord()))
         let usesAppleIntelligence = Self.usesAppleIntelligence(settings) && !isHindi
         // As the Mac: whitespace-only raw text never reaches the finisher, and the output is
         // typed and filed only when it holds more than whitespace.

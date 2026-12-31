@@ -79,7 +79,12 @@ public enum Hinglish {
 
     /// Whether `text` holds Hindi: one word that is only Hindi, or two that are likely to be (the second
     /// may be a verb), and more of those in a long text, where two can be names or slips.
-    public static func isIn(_ text: String) -> Bool {
+    ///
+    /// The lists above are small. `isHindiWord` brings the keyboard's: 8,000 words that people write in Hindi
+    /// tweets and an English word list lacks. Some of those are names and new English words ("tiktok"), so it
+    /// takes two of them and a share of the text, and none that is capitalised or in `english`, which is what
+    /// the English engine heard.
+    public static func isIn(_ text: String, english: String = "", isHindiWord: (String) -> Bool = { _ in false }) -> Bool {
         let all = words(of: text)
         if all.count == 1, alone.contains(all[0]) { return true }
         var (seen, near): (Set<String>, Set<String>) = ([], [])
@@ -90,8 +95,16 @@ public enum Hinglish {
             if likely.contains(word) { seen.insert(word) }
             if beside.contains(word) || isVerb(word), !likely.contains(word), word != "banana" { near.insert(word) }
         }
-        return !seen.isEmpty && seen.count + near.count >= max(2, all.count / 12)
+        if !seen.isEmpty, seen.count + near.count >= max(2, all.count / 12) { return true }
+        let agreed = Set(words(of: english))
+        let written = Set(words(of: text, folded: false).filter { $0 == $0.lowercased() && $0.count > 1 })
+        let found = written.subtracting(agreed).filter { isHindiWord($0) && $0 != "mein" }.count
+        return found >= 2 && Double(found) >= leastShare * Double(all.count)
     }
+
+    /// Of the words of 114 English transcripts of the owner's at most 6% are in the keyboard's Hindi list, and of
+    /// 60 Hindi ones at least 14% (2026-12-31).
+    private static let leastShare = 0.1
 
     /// The transcriber writes Hindi formally ("nahin", "yeh") and with stray capitals ("Karte").
     /// Each word takes the spelling the owner uses (`uses` says how often they wrote one), or the
@@ -137,7 +150,7 @@ public enum Hinglish {
         }
     }
 
-    private static func words(of text: String) -> [String] {
-        text.lowercased().split { !($0.isLetter || $0 == "'" || $0 == "’") }.map(String.init)
+    private static func words(of text: String, folded: Bool = true) -> [String] {
+        (folded ? text.lowercased() : text).split { !($0.isLetter || $0 == "'" || $0 == "’") }.map(String.init)
     }
 }

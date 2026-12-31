@@ -85,6 +85,7 @@ final class KeyboardViewController: UIInputViewController {
         dictation.putRight = { [weak self] in self?.typing.putRight($0) ?? $0 }
         dictation.ownWords = { [weak self] in self?.typing.ownWords(limit: $0) ?? [] }
         dictation.uses = { [weak self] in self?.typing.uses(of: $0) ?? 0 }
+        dictation.isHindiWord = { [weak self] in self?.typing.isHindiWord ?? { _ in false } }
         dictation.isName = { [weak self] in self?.typing.isName ?? { _ in false } }
         let host = UIHostingController(rootView: KeyboardView(
             dictation: dictation,

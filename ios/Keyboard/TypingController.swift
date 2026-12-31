@@ -1276,6 +1276,14 @@ final class TypingController {
         return { names.contains($0) }
     }
 
+    /// Whether a word is one that people write in Hindi and not in English, from the local word list
+    /// (`Tools/build_typing_model.py --hinglish`): what it has and the English one lacks. A build without that
+    /// list knows none.
+    var isHindiWord: @Sendable (String) -> Bool {
+        guard let model, let english = try? TypingModel.bundled(), model !== english else { return { _ in false } }
+        return { model.id(of: $0) != nil && english.id(of: $0) == nil }
+    }
+
     /// How often the owner wrote a word this way.
     func uses(of word: String) -> Double { learner.isOn ? learner.model.uses(of: word, on: learner.today) : 0 }
 
