@@ -1258,7 +1258,8 @@ final class TypingController {
         guard let model else { return text }
         let learned = learner.isOn ? learner.model : PersonalModel()
         return learned.putRight(
-            text, on: learner.today, terms: dictionaryTerms, names: Set(systemWords.map(UserLexicon.fold))
+            text, on: learner.today, terms: dictionaryTerms, names: Set(systemWords.map(UserLexicon.fold)),
+            isHindi: isHindiWord
         ) { word in
             model.id(of: word).map { pow(10, Double(model.unigram($0))) }
         }
@@ -1567,7 +1568,9 @@ final class TypingController {
     private func checkAgainAfterLag() {
         guard !lagCheckScheduled else { return }
         lagCheckScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + WordTapTracker.hostLag) { [weak self] in
+        // Counted from the last edit, so that a deletion is seen before the finger gets to Send.
+        let left = max(lastEditTime + WordTapTracker.hostLag - now, 0) + 0.005
+        DispatchQueue.main.asyncAfter(deadline: .now() + left) { [weak self] in
             self?.lagCheckScheduled = false
             self?.scheduleTextRefresh()
         }

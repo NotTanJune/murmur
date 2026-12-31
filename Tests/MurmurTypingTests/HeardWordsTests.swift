@@ -6,7 +6,7 @@ import Testing
 struct HeardWordsTests {
     private typealias Change = DictationEdits.Change
     private let list: [String: Double] = [
-        "open": 1e-4, "the": 5e-2, "app": 1e-4, "cloud": 6e-5, "code": 1e-4, "yarn": 3e-6, "is": 1e-2, "broken": 3e-5, "bark": 5e-6, "and": 2e-2,
+        "open": 1e-4, "the": 5e-2, "app": 1e-4, "cloud": 1.6e-5, "code": 1e-4, "yarn": 3e-6, "is": 1e-2, "broken": 3e-5, "bark": 5e-6, "and": 2e-2,
         "cube": 6e-6, "control": 2e-4, "tell": 1e-4, "me": 1e-3,
     ]
     private func share(_ word: String) -> Double? { list[word] }
@@ -35,6 +35,36 @@ struct HeardWordsTests {
         ("main dikhaunga kal", "main dikhaungi kal"), ("use GPT4 now", "use GPT5 now"),
     ])
     func nothing(_ dictated: String, _ now: String) { #expect(DictationEdits.changes(from: dictated, to: now)?.isEmpty ?? true) }
+
+    @Test("A word heard longer than it was said is a mishearing inside the text, not at its end")
+    func shorter() {
+        // "bhai I" runs together.
+        #expect(DictationEdits.changes(from: "dinner with bhaiya always takes long", to: "dinner with bhai always takes long") == [Change(heard: "bhaiya", meant: "bhai")])
+        // At the end it can be a deletion under way, and another consonant is another word.
+        #expect(DictationEdits.changes(from: "kya hua bhaiya", to: "kya hua bhai") == [])
+        #expect(DictationEdits.changes(from: "send the meetings today", to: "send the meeting today") == [])
+        #expect(DictationEdits.changes(from: "tell blorpington about it", to: "tell blorpi about it") == [])
+        // Both are words, so it takes two, and putting it back takes the rule away.
+        // The shares are the shipped list's.
+        let hindi = ["bhai": 1.4e-3, "bhaiya": 6.9e-5, "yaar": 3e-4, "yar": 6e-5, "nahi": 4e-3]
+        let share: (String) -> Double? = { hindi[$0] ?? list[$0] }
+        let isHindi: (String) -> Bool = { hindi[$0] != nil }
+        var model = PersonalModel()
+        model.note(Change(heard: "bhaiya", meant: "bhai"), on: 1)
+        #expect(model.putRight("with bhaiya always", on: 1, isHindi: isHindi, frequency: share) == "with bhaiya always")
+        model.note(Change(heard: "bhaiya", meant: "bhai"), on: 1)
+        #expect(model.putRight("with bhaiya always", on: 1, isHindi: isHindi, frequency: share) == "with bhai always")
+        for change in DictationEdits.changes(from: "with bhai always", to: "with bhaiya always") ?? [] { model.note(change, on: 1) }
+        #expect(model.putRight("with bhaiya always", on: 1, isHindi: isHindi, frequency: share) == "with bhaiya always")
+        // Not in English, however often it was changed, and not a Hindi word that is as common.
+        for day in 1...3 {
+            model.note(Change(heard: "broken", meant: "brokn"), on: day)
+            model.note(Change(heard: "nahi", meant: "nah"), on: day)
+            model.note(Change(heard: "bhaiya", meant: "bhai"), on: day)
+        }
+        #expect(model.putRight("nahi broken bhaiya", on: 3, isHindi: isHindi, frequency: share) == "nahi broken bhai")
+        #expect(model.putRight("with bhaiya", on: 3, frequency: share) == "with bhaiya")
+    }
 
     @Test("Another text is told from one that was not changed")
     func another() {

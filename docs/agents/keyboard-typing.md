@@ -295,6 +295,11 @@ sentence is stored and Murmur sends it nowhere; the phone's own backup includes 
   - A word that is none is replaced after one change if both sound the same, otherwise after two; a rare word,
     or a phrase with a rare word in it, after two; common words ("cloud", "going to") never. `isMisheard` is
     tight on purpose: Rohit and Rahul, or "dikhaunga" and "dikhaungi", are a change of mind.
+  - A word cut short counts only between two words that stayed, and only with the same consonants: "bhai I" is
+    heard as "bhaiya". At the end of the text it may be half a deletion.
+  - Hindi words may be more common than the limit for English (`commonHindiWord`), because their counts come from
+    tweets, if the word meant has the same consonants and is ten times as common. Test a limit against the shipped
+    list, not made-up shares: "cloud" is at 1.6e-5 there, "bhaiya" at 6.9e-5.
   - The owner's own words and dictionary terms are never replaced. Putting a word back leaves it alone
     (`leftAlone`) and makes no rule the other way round.
   - A word that is none and sounds like exactly one of theirs becomes that one, if digits and the last vowel

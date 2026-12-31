@@ -28,25 +28,30 @@ public enum DictationEdits {
         guard kept.count * 2 >= old.count || (old.count <= 3 && !kept.isEmpty) else { return nil }
         var result: [Change] = []
         for (first, second) in zip(kept, kept.dropFirst()) {
-            add(old[(first.0 + 1)..<second.0], new[(first.1 + 1)..<second.1], to: &result)
+            add(old[(first.0 + 1)..<second.0], new[(first.1 + 1)..<second.1], isInside: true, to: &result)
         }
         // The first and last word of a dictation, when nothing else was in the field before or after.
-        if let first = kept.first { add(old[..<first.0], new[..<first.1], to: &result) }
-        if let last = kept.last { add(old[(last.0 + 1)...], new[(last.1 + 1)...], to: &result) }
+        if let first = kept.first { add(old[..<first.0], new[..<first.1], isInside: false, to: &result) }
+        if let last = kept.last { add(old[(last.0 + 1)...], new[(last.1 + 1)...], isInside: false, to: &result) }
         return result
     }
 
     /// Comparing takes time by the square of the length. A longer dictation teaches nothing.
     static let wordLimit = 400
 
-    private static func add(_ heard: ArraySlice<String>, _ meant: ArraySlice<String>, to result: inout [Change]) {
+    /// `isInside`: between two words that stayed.
+    private static func add(
+        _ heard: ArraySlice<String>, _ meant: ArraySlice<String>, isInside: Bool, to result: inout [Change]
+    ) {
         guard (1...3).contains(heard.count), (1...2).contains(meant.count), meant.allSatisfy(PersonalModel.isLearnable) else { return }
         let from = heard.map(UserLexicon.fold).joined(separator: " ")
         let to = meant.joined(separator: " ")
         let folded = UserLexicon.fold(to)
-        // Half of the word is a deletion under way, or a host that cuts its text inside a word.
-        guard !from.hasPrefix(folded), !from.hasSuffix(folded) else { return }
         let isWord = heard.count == 1 && meant.count == 1
+        // Half of the word is a deletion under way, or a host that cuts its text inside a word. Inside the
+        // text neither is likely, and the same consonants are the same sound: "bhai I" is heard as "bhaiya".
+        let isShortened = isInside && isWord && from.hasPrefix(folded) && SoundAlike.key(from) == SoundAlike.key(folded)
+        guard isShortened || !from.hasPrefix(folded) && !from.hasSuffix(folded) else { return }
         guard isWord ? SoundAlike.isMisheard(from, folded) : SoundAlike.isNear(from, folded) else { return }
         let change = Change(heard: from, meant: to)
         if !result.contains(change) { result.append(change) }
@@ -221,18 +226,23 @@ extension PersonalModel {
     static let heardLimit = 500
     /// A word this common is what was said more often than not ("cloud"), so it is never replaced on
     /// the strength of a few changes. As a share of all writing.
-    static let commonWord = 2e-5
+    static let commonWord = 1e-5
+    /// The list's Hindi counts come from tweets and run high ("bhaiya" at 7e-5), so a Hindi word may be this
+    /// common, if the word meant sounds the same and is written `likelier` times as often ("bhai").
+    static let commonHindiWord = 1e-4
+    static let likelier = 10.0
 
     /// Puts right what the voice model is known to hear wrong. `frequency` gives a word's share of all
     /// writing, nil for a word the list lacks; `terms` are words that are certainly the owner's, and
-    /// `names` (folded) others that are words though the list lacks them.
+    /// `names` (folded) others that are words though the list lacks them. `isHindi` tells the list's Hindi words.
     ///
     /// The owner's own words are never replaced. Something that is no word is replaced after one change by
     /// hand to a word of the same sound, and after two to another; a rare word, or a phrase with one in it,
     /// after two; and something that is no word and sounds like exactly one of the owner's words becomes
     /// that word.
     public func putRight(
-        _ text: String, on day: Int, terms: [String] = [], names: Set<String> = [], frequency: (String) -> Double?
+        _ text: String, on day: Int, terms: [String] = [], names: Set<String> = [],
+        isHindi: (String) -> Bool = { _ in false }, frequency: (String) -> Double?
     ) -> String {
         let own = Dictionary(
             (terms.filter { !$0.contains(" ") } + ownWords(on: day, isInList: { frequency($0) != nil }))
@@ -250,7 +260,7 @@ extension PersonalModel {
                 let joined = zip(run, run.dropFirst()).allSatisfy { text[$0.upperBound..<$1.lowerBound].allSatisfy { $0 == " " || $0 == "-" } }
                 guard joined else { continue }
                 let phrase = run.map { UserLexicon.fold(String(text[$0])) }
-                if let meant = replacement(for: phrase, own: own, names: names, on: day, frequency: frequency) {
+                if let meant = replacement(for: phrase, own: own, names: names, on: day, isHindi: isHindi, frequency: frequency) {
                     found = (count, meant)
                     break
                 }
@@ -270,7 +280,8 @@ extension PersonalModel {
     }
 
     private func replacement(
-        for words: [String], own: [String: String], names: Set<String>, on day: Int, frequency: (String) -> Double?
+        for words: [String], own: [String: String], names: Set<String>, on day: Int,
+        isHindi: (String) -> Bool, frequency: (String) -> Double?
     ) -> String? {
         let phrase = words.joined(separator: " ")
         guard own[phrase] == nil else { return nil }
@@ -281,6 +292,10 @@ extension PersonalModel {
             let uses = stat.faded(to: day)
             if isNone, uses >= 0.4, SoundAlike.isSame(phrase, UserLexicon.fold(meant)) { return meant }
             if share < Self.commonWord, uses >= 1.5 { return meant }
+            let right = UserLexicon.fold(meant)
+            if words.count == 1, uses >= 1.5, share < Self.commonHindiWord, let usual = frequency(right), usual >= Self.likelier * share,
+                SoundAlike.key(phrase) == SoundAlike.key(right), isHindi(phrase), isHindi(right)
+            { return meant }
         }
         guard isNone, !leftAlone.contains(phrase) else { return nil }
         let alike = own.filter { SoundAlike.isSame(phrase, $0.key) }

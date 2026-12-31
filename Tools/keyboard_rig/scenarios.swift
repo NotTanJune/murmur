@@ -170,6 +170,15 @@ import UIKit
         (h.after, h.text) = (" app now", "open the glimpy"); h.edit(); await sleep(0.5)
         t.delete(); await sleep(0.05); await type("ie"); await sleep(0.8 + lag); await send()
         expect(learner.model.heard["glimpy"]?.keys.first == "glimpie", "after a long message: \(learner.model.heard)")
+        // "bhai I" runs together. Both are words, so it takes two changes.
+        let mixed = "dinner with bhaiya always takes long"
+        for times in 1...2 {
+            await dictate(mixed, cursorAfter: "dinner with bhaiya", typing: "", deleting: 2, end: "")
+            // The way from the delete key to Send.
+            await sleep(0.1 + lag); await send()
+            let next = t.typing.putRight(mixed)
+            expect(next == (times == 1 ? mixed : "dinner with bhai always takes long"), "bhaiya, change \(times): '\(next)' \(learner.model.heard)")
+        }
         // A word the voice model gets wrong every day does not become the owner's.
         for _ in 0..<5 { t.typing.noteDictationInserted("quostip is here") }
         expect(count("quostip") == 0 && count("here") > (start.words["here"]?.count ?? 0), "dictated words: \(count("quostip"))")
