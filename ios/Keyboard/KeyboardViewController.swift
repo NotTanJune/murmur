@@ -81,6 +81,11 @@ final class KeyboardViewController: UIInputViewController {
         // what it typed so the shift key and the strip follow.
         dictation.takeShift = { [weak self] in self?.typing.takeShiftForDictation() ?? false }
         dictation.onTextInserted = { [weak self] in self?.typing.noteDictationInserted($0) }
+        // What the keyboard learned from typing helps the voice side too.
+        dictation.putRight = { [weak self] in self?.typing.putRight($0) ?? $0 }
+        dictation.ownWords = { [weak self] in self?.typing.ownWords(limit: $0) ?? [] }
+        dictation.uses = { [weak self] in self?.typing.uses(of: $0) ?? 0 }
+        dictation.isName = { [weak self] in self?.typing.isName ?? { _ in false } }
         let host = UIHostingController(rootView: KeyboardView(
             dictation: dictation,
             typing: typing,

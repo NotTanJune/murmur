@@ -23,9 +23,14 @@ public enum TrainingExport {
 
     public static let replayRatio = 3
 
+    /// Bark is an English model: a hold with Hindi in it would teach it noise.
+    private static func isEnglish(_ run: DictationRun) -> Bool {
+        !Hinglish.isIn(run.rawText ?? run.text) && !Hinglish.isIn(run.label ?? "")
+    }
+
     /// Labelled runs with audio that no export has included yet.
     public static func pending(_ runs: [DictationRun], corrector: DictionaryCorrector) -> (count: Int, seconds: Double) {
-        let eligible = runs.filter { $0.hasAudio && $0.exportedAt == nil && TrainingLabel.resolve($0, corrector: corrector) != nil }
+        let eligible = runs.filter { $0.hasAudio && isEnglish($0) && $0.exportedAt == nil && TrainingLabel.resolve($0, corrector: corrector) != nil }
         return (eligible.count, eligible.reduce(0) { $0 + $1.audioSeconds })
     }
 
@@ -59,7 +64,7 @@ public enum TrainingExport {
         try? FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: clips, withIntermediateDirectories: true)
 
-        let withAudio = runs.filter { $0.hasAudio && recordings.exists(id: $0.id) }
+        let withAudio = runs.filter { $0.hasAudio && isEnglish($0) && recordings.exists(id: $0.id) }
         var labelled: [(DictationRun, TrainingLabel.Resolved)] = []
         var unlabelled: [DictationRun] = []
         for run in withAudio {

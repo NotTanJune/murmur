@@ -64,11 +64,13 @@ public actor AppleSpeechEngine: TranscriptionEngine {
     /// Installs the OS-managed speech asset ahead of the first recording. Analyzer startup
     /// still happens per utterance, but a first-use asset download no longer sits on the
     /// push-to-talk path.
-    public static func prewarm() async {
-        guard SpeechTranscriber.isAvailable else { return }
+    /// Returns whether `locale`'s own model is ready: a locale Apple lacks falls back to English.
+    @discardableResult
+    public static func prewarm(locale: Locale = .current) async -> Bool {
+        guard SpeechTranscriber.isAvailable else { return false }
 
-        let resolvedLocale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current)
-            ?? Locale(identifier: "en-US")
+        let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
+        let resolvedLocale = supported ?? Locale(identifier: "en-US")
         let transcriber = Self.makeTranscriber(locale: resolvedLocale)
 
         do {
@@ -82,8 +84,10 @@ public actor AppleSpeechEngine: TranscriptionEngine {
             } else {
                 Log.speech.info("Apple speech model and input format ready for \(resolvedLocale.identifier)")
             }
+            return format != nil && supported != nil
         } catch {
             Log.speech.error("Apple speech prewarm failed: \(error.localizedDescription)")
+            return false
         }
     }
 

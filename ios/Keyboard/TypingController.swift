@@ -112,6 +112,10 @@ final class TypingController {
     @ObservationIgnored private var documentID: UUID?
     @ObservationIgnored private var model: TypingModel?
     @ObservationIgnored private var modelLoaded = false
+    /// What was dictated into this field, as it was typed. Changes to it teach the voice side.
+    @ObservationIgnored private var dictated: String?
+    /// The host has reported text since, so an empty field means that it was sent.
+    @ObservationIgnored private var dictationWasSeen = false
     @ObservationIgnored private var pending = PendingSpace()
     @ObservationIgnored private var lastSpaceTime: TimeInterval?
     /// Shift is on because the text asked for a capital (not because the key was tapped), so
@@ -427,6 +431,8 @@ final class TypingController {
     /// The keyboard went away: drop what belongs to the last field's typing.
     func keyboardDisappeared() {
         if searchSink != nil { onSearchAbandoned() }
+        noteDictationEdits()
+        endDictation()
         learner.disappeared()
         tracker.reset()
         cancelLiveSwipe()
@@ -543,7 +549,12 @@ final class TypingController {
         // Letters typed before the field said who it is stay: they are used only if it reports them.
         var typed = tracker
         typed.forgetText()
+        // Some apps name the field anew at every edit: a dictation that still stands in it goes on.
+        let now = proxy().map { Self.contextBefore($0) + ($0.documentContextAfterInput ?? "") } ?? ""
+        let standing = dictated.flatMap { DictationEdits.changes(from: $0, to: now) == nil ? nil : $0 }
+        if standing != nil { dictated = nil }
         resetFieldState()
+        (dictated, dictationWasSeen) = (standing, standing != nil)
         tracker = typed
     }
 
@@ -556,6 +567,7 @@ final class TypingController {
         tracker.reset()
         history.clear()
         learner.forgetPending()
+        endDictation()
         hostReportedText = false
         lastWord = nil
         swipeOffer = nil
@@ -1218,7 +1230,54 @@ final class TypingController {
     private func learnWord(endingIn text: String) {
         guard searchSink == nil, TypingLearningPolicy.allows(traits) else { return }
         learner.noteWordEnd(in: text) { [model] in model?.id(of: $0) != nil }
+        if let dictated { learner.noteEdits(from: dictated, to: text + (proxy()?.documentContextAfterInput ?? "")) }
     }
+
+    /// Looks at what has become of the dictation in the field, a word of it put right last perhaps.
+    private func noteDictationEdits() {
+        guard let dictated, let proxy = proxy(), TypingLearningPolicy.allows(traits) else { return }
+        learner.noteEdits(from: dictated, to: Self.contextBefore(proxy) + (proxy.documentContextAfterInput ?? ""))
+    }
+
+    /// The dictation was sent or left behind: what the owner changed in it counts now, and what they
+    /// type next is another text.
+    private func endDictation() {
+        guard dictated != nil else { return }
+        dictated = nil
+        let terms = Set(dictionaryTerms.map(UserLexicon.fold))
+        learner.settleEdits { terms.contains($0) }
+    }
+
+    private var dictionaryTerms: [String] { DictionaryStore.shared.entries.filter(\.isEnabled).map(\.write) }
+
+    // MARK: What dictation takes from typing
+
+    /// Dictated text with the words put right that the voice model is known to hear wrong for this
+    /// owner, by their own changes and by the words they write.
+    func putRight(_ text: String) -> String {
+        guard let model else { return text }
+        let learned = learner.isOn ? learner.model : PersonalModel()
+        return learned.putRight(
+            text, on: learner.today, terms: dictionaryTerms, names: Set(systemWords.map(UserLexicon.fold))
+        ) { word in
+            model.id(of: word).map { pow(10, Double(model.unigram($0))) }
+        }
+    }
+
+    /// The owner's own words, for a voice model that can be told what to expect.
+    func ownWords(limit: Int) -> [String] {
+        guard learner.isOn, let model else { return [] }
+        return learner.model.ownWords(on: learner.today, limit: limit) { model.id(of: $0) != nil }
+    }
+
+    /// Whether a word is one of the owner's contacts or terms, by its folded form.
+    var isName: (String) -> Bool {
+        let names = Set((systemWords + dictionaryTerms).map(UserLexicon.fold))
+        return { names.contains($0) }
+    }
+
+    /// How often the owner wrote a word this way.
+    func uses(of word: String) -> Double { learner.isOn ? learner.model.uses(of: word, on: learner.today) : 0 }
 
     /// The owner put this word back: it is not corrected in this field again, and if the word list
     /// lacks it, nor in any other once the word has ended.
@@ -1378,7 +1437,11 @@ final class TypingController {
     /// Dictation typed into the field on its own. Shift and the strip catch up.
     func noteDictationInserted(_ text: String) {
         readTraits()
-        if TypingLearningPolicy.allows(traits) { learner.noteDictation(text) }
+        if TypingLearningPolicy.allows(traits) {
+            learner.noteDictation(text) { [model] in model?.id(of: $0) != nil }
+            dictated = (dictated.map { $0 + " " } ?? "") + text
+            dictationWasSeen = false
+        }
         returnGate.noteTyped()
         pending.disarm()
         lastSpaceTime = nil
@@ -1460,6 +1523,15 @@ final class TypingController {
                 lastEditMayTeach, let sent = tracker.text, !sent.isEmpty
             {
                 learnWord(endingIn: sent)
+            }
+            if dictated != nil {
+                // A field that shows nothing beside the cursor may still hold text, or a selection.
+                if !Self.hasText(proxy), proxy.selectedText?.isEmpty ?? true {
+                    if dictationWasSeen { endDictation() }
+                } else {
+                    dictationWasSeen = true
+                    noteDictationEdits()
+                }
             }
             tracker.resync(with: before)
         }

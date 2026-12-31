@@ -118,11 +118,35 @@ final class TypingLearner {
         noteChange()
     }
 
+    /// How the dictation in the field differs from what was heard, as it stands now. It counts once the
+    /// owner is done with it (`settleEdits`): half way through, a word being retyped is any word.
+    private var pendingEdits: [DictationEdits.Change] = []
+
     /// A dictation went into a field that may be learned from.
-    func noteDictation(_ text: String) {
+    func noteDictation(_ text: String, isInList: @escaping (String) -> Bool) {
         guard isReady else { return }
-        model.fold(text, on: today)
+        model.fold(text, on: today, isInList: isInList, isSpelledForThem: Hinglish.choosesSpelling)
         revision += 1
+        noteChange()
+    }
+
+    /// What was dictated now reads `now`: a word the owner put in the place of one that sounds like it
+    /// is what the voice model should have written.
+    func noteEdits(from dictated: String, to now: String) {
+        guard isReady, let changes = DictationEdits.changes(from: dictated, to: now) else { return }
+        pendingEdits = changes
+    }
+
+    /// The dictation is over: sent, left, or the keyboard went away. `isOwn` says which words are the
+    /// owner's beside those they write.
+    func settleEdits(isOwn: (String) -> Bool) {
+        let changes = pendingEdits
+        pendingEdits = []
+        guard isReady, !changes.isEmpty else { return }
+        for change in changes {
+            let isTheirs = isOwn(change.heard) || model.isKnown(change.heard, on: today)
+            model.note(change, on: today, isOwn: isTheirs)
+        }
         noteChange()
     }
 

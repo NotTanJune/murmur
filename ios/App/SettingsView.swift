@@ -85,6 +85,15 @@ struct SettingsView: View {
                         ModelView()
                     }
                     ToggleRow(
+                        title: "Hindi and English",
+                        note: "Speak either or mix them. Hindi is typed in English letters.",
+                        isOn: $settings.dictationHindi
+                    )
+                    // Apple's model downloads here, so the keyboard does not have to wait for it.
+                    .task(id: settings.dictationHindi) {
+                        if settings.dictationHindi { await AppleSpeechEngine.prewarm(locale: Hinglish.locale) }
+                    }
+                    ToggleRow(
                         title: "Clean up what you say",
                         note: "Removes fillers and fixes punctuation.",
                         isOn: $settings.cleanupEnabled

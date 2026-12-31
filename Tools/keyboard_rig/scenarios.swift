@@ -124,6 +124,58 @@ import UIKit
         } }
     }
 
+    /// A dictated word changed by hand teaches the voice side; other changes teach it nothing.
+    func dictated() async {
+        func dictate(_ text: String, cursorAfter head: String, typing word: String, deleting: Int, end: String = " ") async {
+            await fresh()
+            h.insertText(text); t.typing.noteDictationInserted(text); await sleep(0.5)
+            // The finger puts the cursor behind the wrong word.
+            h.after = String(text.dropFirst(head.count)); h.text = head; h.edit(); await sleep(0.5)
+            for _ in 0..<deleting { t.delete(); await sleep(0.05) }
+            await type(word + end); await sleep(0.3)
+        }
+        /// The app's own Send button.
+        func send() async { h.after = ""; h.clear(); await sleep(0.8 + lag) }
+        let start = learner.model
+        await dictate("open the blorpy app now", cursorAfter: "open the blorpy", typing: "ie", deleting: 1)
+        expect(learner.model.heard["blorpy"] == nil, "counted before the owner was done: \(learner.model.heard)")
+        await send()
+        expect(learner.model.heard["blorpy"]?.count == 1, "mid sentence: \(learner.model.heard)")
+        expect(t.typing.putRight("Blorpy is up") == "Blorpie is up", "put right: \(t.typing.putRight("Blorpy is up"))")
+        await dictate("tell me about zimquob", cursorAfter: "tell me about zimquob", typing: "p", deleting: 1, end: "")
+        expect(learner.model.heard["zimquob"] == nil, "a half typed word was taken")
+        t.typing.keyboardDisappeared()
+        expect(learner.model.heard["zimquob"]?.keys.first == "zimquop", "at the close: \(learner.model.heard)")
+        let before = learner.model.heard
+        await dictate("send the big report", cursorAfter: "send the big", typing: "small", deleting: 3)
+        await dictate("send the report", cursorAfter: "send the report", typing: " today", deleting: 0)
+        expect(learner.model.heard == before, "a change of mind was taken: \(learner.model.heard)")
+        await fresh("call blorpo now"); for _ in 0..<5 { t.delete(); await sleep(0.05) }
+        await type("later "); await sleep(0.3)
+        expect(learner.model.heard == before, "typed text was taken: \(learner.model.heard)")
+        // Only what the field reads in the end counts.
+        await dictate("call zimquob now", cursorAfter: "call zimquob", typing: "zamkob and zimquob", deleting: 7)
+        await send()
+        await dictate("tell me about blorpington", cursorAfter: "tell me about blorpington", typing: "", deleting: 5, end: "")
+        t.typing.keyboardDisappeared()
+        expect(learner.model.heard == before, "half an edit was taken: \(learner.model.heard)")
+        // A message that was sent has nothing to do with the next.
+        await fresh()
+        h.insertText("deploy blorpex today"); t.typing.noteDictationInserted("deploy blorpex today"); await sleep(0.6 + lag)
+        await send(); await type("deploy blorpaz today "); await sleep(0.5); await send()
+        expect(learner.model.heard == before, "the next message was taken for an edit: \(learner.model.heard)")
+        let long = "please tell them that we will be there at some point later on today"
+        h.insertText(long); t.typing.noteDictationInserted(long); await sleep(0.6 + lag); await send()
+        h.insertText("open the glimpy app now"); t.typing.noteDictationInserted("open the glimpy app now"); await sleep(0.6 + lag)
+        (h.after, h.text) = (" app now", "open the glimpy"); h.edit(); await sleep(0.5)
+        t.delete(); await sleep(0.05); await type("ie"); await sleep(0.8 + lag); await send()
+        expect(learner.model.heard["glimpy"]?.keys.first == "glimpie", "after a long message: \(learner.model.heard)")
+        // A word the voice model gets wrong every day does not become the owner's.
+        for _ in 0..<5 { t.typing.noteDictationInserted("quostip is here") }
+        expect(count("quostip") == 0 && count("here") > (start.words["here"]?.count ?? 0), "dictated words: \(count("quostip"))")
+        for (word, right) in [("Yeh code", "Yeh code"), ("open the app", "open the app")] { expect(t.typing.putRight(word) == right, word) }
+    }
+
     /// The app tidies its text far back while its reports are late: no letter but the word's own may go.
     func rewritten() async {
         while hasTime { for (a, b, lead) in pairs {
@@ -225,6 +277,7 @@ import UIKit
         case "chosen": await chosen()
         case "field": await field()
         case "learned": await learned()
+        case "dictated": await dictated()
         case "rewritten": await rewritten()
         case "drawnout": await drawnOut()
         case "short": await short()

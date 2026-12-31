@@ -14,7 +14,7 @@ edited() { [[ $1 -nt $2 ]] || sed "$3" $2 > $1 }
 design() { for f in $P/Sources/MurmurDesign/**/*.swift; do edited design/${f:t} $f 's/canImport(AppKit)/os(macOS)/'; done; lib MurmurDesign design/*.swift }
 K=$P/Sources/MurmurKit
 design & lib MurmurDictionary $P/Sources/MurmurDictionary/**/*.swift || exit 1
-lib MurmurKit $K/Support/{AppStorage,CrashMarker,Log,MurmurEnvironment,Settings}.swift $K/Formatting/CleanupProfile.swift $K/{Dictionary,Emoji}/*.swift $R/kitstubs.swift &
+lib MurmurKit $K/Support/{AppStorage,CrashMarker,Log,MurmurEnvironment,Settings}.swift $K/Formatting/CleanupProfile.swift $K/{Dictionary,Emoji}/*.swift $K/Dictation/Hinglish.swift $R/kitstubs.swift &
 lib MurmurTyping $P/Sources/MurmurTyping/**/*.swift $R/shim.swift & wait
 # The simulated thumb is the swipe benchmark's. A Mac process has no memory limit to report.
 S=$P/Tests/MurmurTypingTests/SwipeBenchTests.swift

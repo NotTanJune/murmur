@@ -13,12 +13,16 @@ public struct PersonalModel: Codable, Equatable, Sendable {
         var day: Int
         /// On how many different days it was written.
         var days = 1
+        /// The owner wrote it by hand at least once. Missing where only dictations were counted, and in
+        /// files from before 2026-12-31, which did not tell the two apart.
+        var typed: Bool?
 
         // There are thousands of these in the file.
         enum CodingKeys: String, CodingKey {
             case count = "c"
             case day = "d"
             case days = "n"
+            case typed = "t"
         }
 
         func faded(to today: Int) -> Double {
@@ -66,6 +70,10 @@ public struct PersonalModel: Codable, Equatable, Sendable {
     private(set) var spellings: [String: String] = [:]
     /// Words the owner put back after a correction, or chose as typed.
     private(set) var kept: Set<String> = []
+    /// What the voice model hears wrong, by what it writes, with the words the owner put there.
+    var heard: [String: [String: Stat]] = [:]
+    /// Words the owner put back when one of theirs that sounds alike was written instead.
+    var leftAlone: Set<String> = []
     /// How many words stand under all the contexts together. Not stored.
     private(set) var pairCount = 0
     /// The starting counts that came with the build have been taken in.
@@ -75,7 +83,7 @@ public struct PersonalModel: Codable, Equatable, Sendable {
 
     public init() {}
 
-    private enum CodingKeys: String, CodingKey { case words, followers, spellings, kept, isSeeded, erasedAt }
+    private enum CodingKeys: String, CodingKey { case words, followers, spellings, kept, heard, leftAlone, isSeeded, erasedAt }
 
     /// Every field may be missing, so a file from an older build is still read.
     public init(from decoder: any Decoder) throws {
@@ -84,6 +92,8 @@ public struct PersonalModel: Codable, Equatable, Sendable {
         followers = try file.decodeIfPresent([String: [String: Stat]].self, forKey: .followers) ?? [:]
         spellings = try file.decodeIfPresent([String: String].self, forKey: .spellings) ?? [:]
         kept = try file.decodeIfPresent(Set<String>.self, forKey: .kept) ?? []
+        heard = try file.decodeIfPresent([String: [String: Stat]].self, forKey: .heard) ?? [:]
+        leftAlone = try file.decodeIfPresent(Set<String>.self, forKey: .leftAlone) ?? []
         isSeeded = try file.decodeIfPresent(Bool.self, forKey: .isSeeded) ?? false
         erasedAt = try file.decodeIfPresent(Date.self, forKey: .erasedAt)
         pairCount = followers.values.reduce(0) { $0 + $1.count }
@@ -103,12 +113,15 @@ public struct PersonalModel: Codable, Equatable, Sendable {
     /// Counts `word`, written after `previous` (the words before it in the same sentence, nearest
     /// last). Returns whether something that was not a word until now has become one.
     @discardableResult
-    public mutating func learn(_ word: String, after previous: [String] = [], on day: Int, weight: Double = 1) -> Bool {
+    public mutating func learn(
+        _ word: String, after previous: [String] = [], on day: Int, weight: Double = 1, byHand: Bool = true
+    ) -> Bool {
         guard Self.isLearnable(word) else { return false }
         let key = UserLexicon.fold(word)
         let was = isKnown(key, on: day)
         noteSpelling(word, key: key)
         if words[key] == nil { words[key] = Stat(count: weight, day: day) } else { words[key]?.add(weight, on: day) }
+        if byHand { words[key]?.typed = true }
         for context in Self.contexts(previous) {
             if followers[context]?[key] == nil {
                 followers[context, default: [:]][key] = Stat(count: weight, day: day)
@@ -153,11 +166,19 @@ public struct PersonalModel: Codable, Equatable, Sendable {
         }
     }
 
-    /// Counts every word of a text that is finished: a dictation.
-    public mutating func fold(_ text: String, on day: Int) {
+    /// Counts every word of a text that is finished: a dictation. With `isInList`, a word that the list
+    /// lacks counts only if the owner has written it by hand: a voice model that hears the same wrong word
+    /// every day must not make it one of theirs. Nor does a word count that `isSpelledForThem` names: one
+    /// whose spelling Murmur chose, which says nothing about how the owner writes it.
+    public mutating func fold(
+        _ text: String, on day: Int, isInList: ((String) -> Bool)? = nil, isSpelledForThem: (String) -> Bool = { _ in false }
+    ) {
         for sentence in Self.sentences(of: text) {
             for (index, word) in sentence.enumerated() {
-                learn(word, after: Array(sentence[max(index - 2, 0)..<index]), on: day)
+                let key = UserLexicon.fold(word)
+                if isSpelledForThem(key) { continue }
+                if let isInList, !isInList(key), words[key]?.typed != true, !isKnown(key, on: day) { continue }
+                learn(word, after: Array(sentence[max(index - 2, 0)..<index]), on: day, byHand: false)
             }
         }
     }

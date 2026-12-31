@@ -309,6 +309,12 @@ public final class Settings {
         didSet { persist(keyboardLearning, Keys.keyboardLearning) }
     }
 
+    /// Whether dictation on the iPhone keyboard also listens for Hindi spoken in among English
+    /// (`BilingualEngine`). The Mac ignores it.
+    public var dictationHindi: Bool {
+        didSet { persist(dictationHindi, Keys.dictationHindi) }
+    }
+
     /// The thickness of the swipe trail on the iPhone keyboard. The Mac ignores it.
     public var swipeTrail: SwipeTrailChoice {
         didSet { persist(swipeTrail.rawValue, Keys.swipeTrail) }
@@ -349,6 +355,7 @@ public final class Settings {
         static let autoCapitalise = "autoCapitalise"
         static let smartPredictions = "smartPredictions"
         static let keyboardLearning = "keyboardLearning"
+        static let dictationHindi = "dictationHindi"
         static let engine = "engine"
         /// Legacy: the old on/off for Apple Intelligence cleanup. Read once to migrate.
         static let smartCleanup = "smartCleanup"
@@ -381,6 +388,7 @@ public final class Settings {
         let autoCapitalise: Bool
         let smartPredictions: Bool
         let keyboardLearning: Bool
+        let dictationHindi: Bool
         let appearance: AppearanceChoice
         let alwaysOpenMic: Bool
         let keepSystemInput: Bool
@@ -409,6 +417,7 @@ public final class Settings {
             autoCapitalise = defaults.object(forKey: Keys.autoCapitalise) as? Bool ?? false
             smartPredictions = defaults.object(forKey: Keys.smartPredictions) as? Bool ?? true
             keyboardLearning = defaults.object(forKey: Keys.keyboardLearning) as? Bool ?? true
+            dictationHindi = defaults.object(forKey: Keys.dictationHindi) as? Bool ?? true
             appearance = AppearanceChoice(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
             alwaysOpenMic = defaults.object(forKey: Keys.alwaysOpenMic) as? Bool ?? true
             keepSystemInput = defaults.object(forKey: Keys.keepSystemInput) as? Bool ?? true
@@ -446,6 +455,7 @@ public final class Settings {
         autoCapitalise = values.autoCapitalise
         smartPredictions = values.smartPredictions
         keyboardLearning = values.keyboardLearning
+        dictationHindi = values.dictationHindi
         appearance = values.appearance
         alwaysOpenMic = values.alwaysOpenMic
         keepSystemInput = values.keepSystemInput
@@ -478,6 +488,7 @@ public final class Settings {
         autoCapitalise = values.autoCapitalise
         smartPredictions = values.smartPredictions
         keyboardLearning = values.keyboardLearning
+        dictationHindi = values.dictationHindi
         appearance = values.appearance
         alwaysOpenMic = values.alwaysOpenMic
         keepSystemInput = values.keepSystemInput

@@ -1,5 +1,6 @@
 import AVFoundation
 import MurmurDesign
+import MurmurDictionary
 import MurmurKit
 import Observation
 import OSLog
@@ -66,6 +67,15 @@ final class KeyboardDictation {
     /// Called with a dictation right after it is typed, so the shift key and the suggestion strip read
     /// the new text and its words are counted. Set by the view controller.
     @ObservationIgnored var onTextInserted: (String) -> Void = { _ in }
+    /// What typing has learned: words put right in a transcript, the owner's own words, and how often
+    /// they spell a word one way.
+    @ObservationIgnored var putRight: (String) -> String = { $0 }
+    @ObservationIgnored var ownWords: @MainActor (Int) -> [String] = { _ in [] }
+    @ObservationIgnored var uses: (String) -> Double = { _ in 0 }
+    /// Says which words are contacts or terms of the owner's; made anew for each dictation.
+    @ObservationIgnored var isName: () -> (String) -> Bool = { { _ in false } }
+    /// Apple's model for Hindi among English is installed and ready. One per process, like Bark.
+    private static var isHindiReady = false
 
     @ObservationIgnored private var gesture = HoldGesture()
     @ObservationIgnored private let microphone: WebMicrophone
@@ -248,7 +258,11 @@ final class KeyboardDictation {
             openMicrophone()
             scheduleIdleClose()
         }
-        Task { await AppleSpeechEngine.prewarm() }
+        Task {
+            await AppleSpeechEngine.prewarm()
+            guard Settings.shared.dictationHindi, !Self.isHindiReady else { return }
+            Self.isHindiReady = await AppleSpeechEngine.prewarm(locale: Hinglish.locale)
+        }
         loadBarkIfAllowed()
         writeStatus()
     }
@@ -560,12 +574,24 @@ final class KeyboardDictation {
             setting: settings.engine, barkReady: barkReady, markerArmed: Self.markerBlocksBark)
         let engine: any TranscriptionEngine
         let name: String
+        let ownWords = ownWords
+        let phrases: @Sendable () async -> [String] = {
+            await MainActor.run {
+                let terms = DictionaryStore.shared.biasPhrases
+                return terms + ownWords(DictionaryCorrector.biasLimit - terms.count)
+            }
+        }
+        let hearsHindi = settings.dictationHindi && Self.isHindiReady
         switch choice {
         case .bark:
-            engine = Self.makeBarkEngine(settings)
+            let bark = Self.makeBarkEngine(settings)
+            engine = hearsHindi
+                ? BilingualEngine(english: bark, mixed: AppleSpeechEngine(locale: Hinglish.locale, dictionaryPhrases: phrases)) : bark
             name = SpeechEngineChoice.barkClean.displayName
         case .apple:
-            engine = AppleSpeechEngine(dictionaryPhrases: { await MainActor.run { DictionaryStore.shared.biasPhrases } })
+            // Alone, the model that knows Hindi is as good at the owner's English as the English one.
+            engine = hearsHindi
+                ? AppleSpeechEngine(locale: Hinglish.locale, dictionaryPhrases: phrases) : AppleSpeechEngine(dictionaryPhrases: phrases)
             name = Self.appleName(settings: settings, barkState: barkState)
         }
         let hold = Hold(engine: engine, engineName: name, usesBark: choice == .bark)
@@ -942,22 +968,28 @@ final class KeyboardDictation {
         } catch {
             Self.log.error("\(hold.engineName, privacy: .public) transcription failed: \(error.localizedDescription, privacy: .public)")
         }
+        var engineName = hold.engineName
+        if let both = hold.engine as? BilingualEngine, await both.usedMixed { engineName = "Apple (Hindi and English)" }
         // Release to the engine's final text: the engine's tail, plus any setup the release
         // still waited on.
         let engineDoneAt = Date()
         guard self.hold === hold else { return }
 
         let settings = Settings.shared
-        let usesAppleIntelligence = Self.usesAppleIntelligence(settings)
+        // Hindi in Roman letters is only spelled and punctuated: a model that rewrites English would
+        // translate it.
+        let isHindi = settings.dictationHindi && Hinglish.isIn(raw)
+        let usesAppleIntelligence = Self.usesAppleIntelligence(settings) && !isHindi
         // As the Mac: whitespace-only raw text never reaches the finisher, and the output is
         // typed and filed only when it holds more than whitespace.
         var finished: FinishedText?
         if !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // S1-mini never runs on the phone: that setting reads as the rule pass.
             let formatter: any TextFormatter = usesAppleIntelligence ? FoundationModelFormatter() : RuleBasedFormatter()
-            finished = await TranscriptFinisher.finish(
-                raw: raw, cleanupEnabled: settings.cleanupEnabled, formatter: formatter,
+            let cleaned = await TranscriptFinisher.finish(
+                raw: isHindi ? Hinglish.tidy(raw, uses: uses, isName: isName()) : raw, cleanupEnabled: settings.cleanupEnabled, formatter: formatter,
                 pipeline: usesAppleIntelligence ? hold.pipeline : nil, corrector: DictionaryStore.shared.corrector)
+            finished = FinishedText(text: putRight(cleaned.text), applied: cleaned.applied)
             if let pipeline = hold.pipeline, usesAppleIntelligence {
                 Self.log.info("cleanup pipeline: \(pipeline.chunkCount) piece(s) cleaned while held")
             }
@@ -976,7 +1008,7 @@ final class KeyboardDictation {
                 haptics.typed()
                 var run = DictationRun(
                     date: released,
-                    engine: hold.engineName,
+                    engine: engineName,
                     audioSeconds: released.timeIntervalSince(hold.pressed),
                     processSeconds: readyAt.timeIntervalSince(released),
                     text: finished.text,

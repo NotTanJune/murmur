@@ -1316,6 +1316,27 @@ add the app's behaviour to `CHECKS` when a new one is found. `scenarios.swift` h
 were faults once (typing on after a corrected swipe, changing fields, learned counts) and random ones in which
 an edit may touch only the last two words.
 
+**Hindi and English in one dictation** (2026-12-31; tested on the Mac, unverified on a device). The owner speaks
+both. Bark knows no Hindi, and Apple's `SpeechTranscriber` has `mul-IN`, a multilingual Indian model that writes
+Hindi in Roman letters by itself (`hi-IN` gave the same text). `BilingualEngine` lets both hear every hold and types
+Bark's text unless the other heard Hindi (`Hinglish.isIn`), so there is no language to choose.
+
+- **Why not `mul-IN` alone:** over the owner's 37 corrected recordings it has 7.6% word errors, Apple's English
+  8.3%, Bark 3.8% (the corrections are edits of Bark's text, which favours it). While Bark is not ready `mul-IN` stands in.
+- **What counts as Hindi:** one word of `sure`, or two of `likely` ("Suno", a "bolo" tie and lo "mein" are English), of
+  which the second may be a verb or a word of `beside`; a long text needs more. `lookalikes` ("tab", "se", "bas") alone never
+  count. None of 114 English transcripts was taken for Hindi and 58 of 60 Hindi ones were; the lists were made looking at them.
+- **If the Hindi engine fails or never ends**, its text counts only when it is at least 0.7 as long as the English one: "yaar"
+  once replaced a whole English sentence.
+- **The wait:** the second engine gets 350 ms after Bark, more only once it has heard Hindi. With two Apple engines
+  on the Mac, one file at a time, a release took 117 to 253 ms against 73 to 209 for one. Bark and Apple's model
+  both use the Neural Engine, and what that does to Bark on the phone is not measured.
+- **Spelling:** Apple writes "nahin", "yeh" and stray capitals; `Hinglish.tidy` writes "nahi", "ye", or the owner's own
+  spelling once they have typed it twice (a dictation does not count for these words: Murmur chose the spelling). A word in
+  capitals, and a capitalised one that is a name (`names`, contacts, dictionary terms), stays as it is. Hindi goes through the rule pass only: a model that rewrites English
+  would translate it.
+- The owner has no Hindi recordings; the accuracy was read by eye on 60 clips of MUCS and on synthetic speech.
+
 **The keyboard learns from its owner, on the phone only** (2026-12-30; tested on the Mac, unverified on a
 device). `PersonalModel` (`Sources/MurmurTyping/Personal`) is pure: word counts, what follows one or two
 words, spellings, and the words the owner put back. `TypingLearner` (`ios/Keyboard`) owns the one copy per
@@ -1338,7 +1359,23 @@ sentence is stored and Murmur sends it nowhere; the phone's own backup includes 
 - **Where it never reads.** `TypingLearningPolicy`: password, address, search (also a plain keyboard with a
   Search key) and number fields, fields without autocorrection, and fields that set `textContentType`.
 - **Dictations** are counted as they are typed, by the rules of the field they go into, and not from the run
-  log: the log does not say which field it was, and it keeps what was dictated while learning was off.
+  log: the log does not say which field it was, and it keeps what was dictated while learning was off. A
+  dictated word the list lacks counts only once the owner has typed it: Bark writes the same wrong word every
+  day, and four of those would have made it theirs.
+- **The voice side learns too** (`HeardWords.swift`, 2026-12-31). When a dictated word is replaced by hand with one that
+  sounds like it (`DictationEdits`), the pair is kept (`PersonalModel.heard`) and `putRight` applies it to later transcripts.
+  **An edit counts only when the dictation is over** (`TypingController.endDictation`: sent, another field, keyboard gone).
+  Counted at each word's end, half a retyped word became a rule, and a message already sent was compared with the next one.
+  - A word that is none is replaced after one change if both sound the same, otherwise after two; a rare word, or a phrase
+    with a rare word in it, after two; common words ("cloud", "going to") never. `isMisheard` is tight on purpose: Rohit and
+    Rahul, or "dikhaunga" and "dikhaungi", are a change of mind.
+  - The owner's own words and dictionary terms are never replaced. Putting a word back leaves it alone (`leftAlone`) and
+    makes no rule the other way round.
+  - A word that is none and sounds like exactly one of theirs becomes that one, if digits and the last vowel agree. Over the
+    Mac's 115 dictations 12 changes, all right (`MURMUR_HEARD_EVAL=1`).
+  - Apple's engine is also told the owner's words (`contextualStrings`). Bark cannot be told anything, and FluidAudio's
+    rescoring was worse than nothing (see "Tried and not kept").
+  - Holds with Hindi stay out of the training export: Bark is an English model.
 - **Limits.** 5,000 words, 20 followers under a context, 20,000 pairs. Without the last two, a simulated
   300,000 words took 48 MB in the extension.
 - **The starting counts** are `ios/TypingLM/learned-seed.json`, made by `make ios-seed` from this Mac's run
