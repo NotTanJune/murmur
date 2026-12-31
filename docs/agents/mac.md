@@ -5,12 +5,11 @@ measured or decided; where two passages disagree, the later one holds.
 
 ## The project
 
-Murmur is push-to-talk dictation for macOS, built with Swift 6 and SwiftUI. A held key records, and
-on release the cleaned-up text goes into the focused app. Speech comes from Apple `SpeechAnalyzer`
-or from Bark and Parakeet through FluidAudio. Cleanup comes from rules, S1-mini through MLX, or Apple
-Intelligence. The app is in daily use. A Windows port in C# lived in `windows/` until 2026-11-03; it
-was removed for good and remains in git history. An iPhone app and a dictation keyboard live in
-`ios/` (see "iOS keyboard" below).
+Murmur is push-to-talk dictation for macOS, built with Swift 6 and SwiftUI. A held key records, and on release
+the cleaned-up text goes into the focused app. Speech comes from Apple `SpeechAnalyzer` or from Bark and
+Parakeet through FluidAudio. Cleanup comes from rules, S1-mini through MLX, or Apple Intelligence. The app is
+in daily use. A Windows port is in git history (removed 2026-11-03). An iPhone app and a dictation keyboard
+live in `ios/` (see "iOS keyboard" below).
 
 ## Start with the dictionary vectors
 
@@ -36,8 +35,8 @@ so none of them inject.
 starts once the model is loaded. Wispr Flow reports its own `e2eLatency`, which covers a network
 round trip plus its cleanup.
 
-**`MainActor.assumeIsolated` can crash the process.** It asserts isolation without checking first.
-From non-main-actor code, use `await MainActor.run`. This bug has taken the app down before.
+**`MainActor.assumeIsolated` can crash the process.** It asserts isolation without checking first. From
+non-main-actor code, use `await MainActor.run`.
 
 **Never mutate `@State` inside a `Canvas` draw closure.** It floods the log and corrupts
 state. The old VU meter hit this; the current `LevelMeter` avoids `Canvas` entirely and

@@ -5,18 +5,16 @@ measured or decided; where two passages disagree, the later one holds.
 
 ## iOS keyboard
 
-Added 2026-11-22. `ios/project.yml` is an XcodeGen spec for two targets: `MurmurPhone`, the app
-(tabs Setup, History, Dictionary and Settings), and `MurmurKeyboard`, the keyboard extension it
-embeds. The deployment target is iOS 26.0. Version 1 was dictation only (a talk key and no
-letters). On the `keyboard-v2` branch it is a full keyboard: letters, number and symbol pages, an
-emoji panel, autocorrect, suggestions and swipe typing, with dictation on the **m** in the
-suggestion strip (`plans/001-keyboard-v2.md`). Sections below that describe the talk key are
-version 1's and partly superseded. **The iPhone app is the owner's own**, installed from this
-Mac with `make ios-install`: there is no TestFlight or App Store build to prepare for
-(2026-11-26), so the Xcode Cloud notes below describe set-up that is not in use, and the
-language model can stay a local file outside git. S1-mini never runs on the phone, so the rule pass and Apple
-Intelligence are its cleanup engines, and the phone defaults to Bark Clean where the Mac
-defaults to Apple.
+ `ios/project.yml` is an XcodeGen spec for two targets: `MurmurPhone`, the app (tabs Setup, History,
+ Dictionary and Settings), and `MurmurKeyboard`, the keyboard extension it embeds. The deployment target is
+ iOS 26.0. Version 1 was dictation only (a talk key and no letters). On the `keyboard-v2` branch it is a full
+ keyboard: letters, number and symbol pages, an emoji panel, autocorrect, suggestions and swipe typing, with
+ dictation on the **m** in the suggestion strip (`plans/001-keyboard-v2.md`). Sections below that describe the
+ talk key are version 1's and partly superseded. **The iPhone app is the owner's own**, installed from this
+ Mac with `make ios-install`: there is no TestFlight or App Store build to prepare for (2026-11-26), so the
+ Xcode Cloud notes below describe set-up that is not in use, and the language model can stay a local file
+ outside git. S1-mini never runs on the phone, so the rule pass and Apple Intelligence are its cleanup
+ engines, and the phone defaults to Bark Clean where the Mac defaults to Apple.
 
 **App Group layout.** Both targets declare `group.ai.pivotstudio.murmur`. `PhoneEnvironment`
 points `MurmurEnvironment` at `Library/Application Support/Murmur` inside that container and at
@@ -69,20 +67,14 @@ rewrite with no options; both exclude other writers. If coordination is refused 
 applied anyway and logged, because losing a dictation from history is worse than an
 uncoordinated write. Runs from the phone carry `source = .phone`.
 
-**The diagnostics are gone** (2026-11-26). With typing, predictions and swiping working, the
-owner asked for every test tool out of the app and the keyboard. Removed: the touch log and the
-swipe recorder (`TypingDiagnostics`, `typing-diagnostics.jsonl`, `swipe-samples.jsonl`), the
-two-key staged test, the window and touch probes, the stall monitor, the memory sampler, the
-typing and prediction counters, the timing fields of `KeyboardStatus`, the typing lab and the
-model self-test in the app, and `Tools/typing_live_log.py`. The keyboard's behaviour with them
-switched off was kept line for line: the staged test's normal path is the only path now,
-`relaxTouchDelays` still changes the same recognizers, and the plane's strip reach, empty
-`draw(_:)` and touch backing are untouched. All of it is in git at `3b9ab87` if a problem needs
-it again; the swipe recorder is the piece most likely to come back, for tuning the decoder on
-real swipes. The status file is no longer rewritten every 10 s, only when a state changes, so
-Setup allows a Bark load 300 s before it reads a silent `loading` as a death. A screenshot
-hides any third-party keyboard until it is saved; Gboard does the same, so that is iOS and not
-a bug.
+**The diagnostics are gone** (2026-11-26). With typing, predictions and swiping working, the owner asked for
+every test tool out of the app and the keyboard. The keyboard's behaviour with them switched off was kept line
+for line: the staged test's normal path is the only path now, `relaxTouchDelays` still changes the same
+recognizers, and the plane's strip reach, empty `draw(_:)` and touch backing are untouched. All of it is in
+git at `3b9ab87` if a problem needs it again; the swipe recorder is the piece most likely to come back, for
+tuning the decoder on real swipes. The status file is no longer rewritten every 10 s, only when a state
+changes, so Setup allows a Bark load 300 s before it reads a silent `loading` as a death. A screenshot hides
+any third-party keyboard until it is saved; Gboard does the same, so that is iOS and not a bug.
 
 **Building.** Output goes under `~/Library/Caches/MurmurBuild/ios`, never the repo.
 
@@ -94,7 +86,11 @@ make ios-install   # Release, signed with ios/Local.xcconfig, installed on the f
 make ios-publish   # the same Release build on a private install page, for a phone away from this Mac
 ```
 
-**Right after an install the keyboard can come up stock or empty.** Traced on 2026-11-26 with a temporary lifecycle log: while the keyboard that was on screen during `make ios-install` stays up, choosing Murmur (globe or list) launches nothing (no `viewDidLoad`, no crash or jetsam report), so iOS shows the stock keyboard or leaves the space empty. Dismissing the keyboard and raising it again starts Murmur, which laid out at 393 x 257 and appeared 0.18 s after `viewDidLoad`. No Murmur code runs in that window, so nothing in the keyboard can fix it; after an install, dismiss and raise the keyboard once.
+**Right after an install the keyboard can come up stock or empty.** While the keyboard that was on screen
+during `make ios-install` stays up, choosing Murmur launches nothing, so iOS shows the stock keyboard or
+leaves the space empty. Dismissing the keyboard and raising it again starts Murmur, which laid out at 393 x
+257 and appeared 0.18 s after `viewDidLoad`. No Murmur code runs in that window, so nothing in the keyboard
+can fix it; after an install, dismiss and raise the keyboard once.
 
 `ios-publish` (2026-12-30, `Tools/ios_publish.py`) needs no phone nearby: it packs the signed build and
 serves an install page over Tailscale (tailnet only, port 8443), and the owner taps Install in Safari.
@@ -103,12 +99,10 @@ the phone is enough; no TestFlight and no upload.
 
 **Check which build is on the phone before believing a report about it.** `ios-install` and `ios-publish` give
 each build its own number (`CURRENT_PROJECT_VERSION`, date and time), and `xcrun devicectl device info apps
---device <id> --bundle-id ai.pivotstudio.murmur.ios` prints the installed one. Until 2026-12-31 every build
-was "1". On that day the phone had downloaded two builds from the install page and neither was installed: the
-app's bundle folder was the one from before both, and the learned-words file of the newer builds did not exist.
-Why iOS did not install them is not known. The day before, downloads had broken off at least five times and
-started again from nothing, because the server knew no ranges; it does now. Crash reports come off the phone
-with `--domain-type systemCrashLogs`; look there first too.
+--device <id> --bundle-id ai.pivotstudio.murmur.ios` prints the installed one. Builds downloaded from the
+install page have failed to install without any message. Why iOS did not install them is not known. Downloads
+had also broken off at least five times and started again from nothing, because the server knew no ranges; it
+does now. Crash reports come off the phone with `--domain-type systemCrashLogs`; look there first too.
 
 `ios-build` (Debug) is the check an agent runs; `ios-install` builds Release and installs from
 `Release-iphoneos`. **Run `ios-install` only when the user asks.** It
