@@ -63,4 +63,4 @@ make ios-install   # signed Release, installed on the first connected iPhone
 ```
 
 Build output goes to `~/Library/Caches/MurmurBuild/ios`. How the keyboard records and the traps
-in it are in [AGENTS.md](../AGENTS.md#ios-keyboard).
+in it are in [docs/agents/keyboard-voice.md](../docs/agents/keyboard-voice.md).

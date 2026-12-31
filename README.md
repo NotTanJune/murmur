@@ -67,7 +67,7 @@ and it types nothing into password fields. The details are in [docs/mac.md](docs
 | [docs/mac.md](docs/mac.md) | Mac install, permissions, engines, cleanup, privacy |
 | [ios/README.md](ios/README.md) | Building and setting up the iPhone keyboard, and using it with the Mac |
 | [Sources/README.md](Sources/README.md) | Build and test commands, checks, source layout |
-| [AGENTS.md](AGENTS.md) | Design decisions and the traps in this codebase |
+| [AGENTS.md](AGENTS.md) | Rules for every change, and which of [docs/agents](docs/agents) explains which part |
 | [training/README.md](training/README.md) | Fine-tuning Bark's decoder on your corrections |
 | [bench/README.md](bench/README.md) | Benchmarking a speech model against your recordings |
 

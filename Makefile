@@ -38,7 +38,7 @@ find-identity = $(shell security find-identity -v -p codesigning 2>/dev/null \
                   | grep "$(1)" | head -1 | sed -E 's/.*"(.*)".*/\1/')
 SIGN_ID := $(or $(call find-identity,Developer ID Application),$(call find-identity,Apple Development),-)
 
-.PHONY: all build xcbuild test app run install clean icon bench emoji keyboard-check ios-project ios-build ios-install ios-publish ios-seed
+.PHONY: all build xcbuild test agents-check app run install clean icon bench emoji keyboard-check ios-project ios-build ios-install ios-publish ios-seed
 
 all: app
 
@@ -55,8 +55,12 @@ xcbuild:
 
 # Settings tests write throwaway `murmur-tests-<uuid>` domains. Emptying one still leaves an
 # empty plist, and cfprefsd writes it back even after a test deletes it, so sweep afterwards.
-test:
+test: agents-check
 	swift test --scratch-path "$(SCRATCH)"; status=$$?; rm -f "$(HOME)"/Library/Preferences/murmur-tests-*.plist; exit $$status
+
+# AGENTS.md is read in every agent session: its length, and that its links lead somewhere.
+agents-check:
+	@python3 Tools/agents_check.py
 
 # Candidate models against whatever the installed app is set to; see bench/README.md.
 PASSES := clean,paced,noisy

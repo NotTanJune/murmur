@@ -16,7 +16,7 @@ struct HistoryEntry: Identifiable, Equatable {
 /// panel, and the scroll did not follow the finger the way a system list does. A table view
 /// gives the system's arbitration: it waits before highlighting, cancels the row as soon as the
 /// finger moves, fires only on a clean lift, and scrolls touching no SwiftUI state. The emoji
-/// grid moved to UIKit for the same family of reasons (AGENTS.md, "The grid is UIKit").
+/// grid moved to UIKit for the same family of reasons (docs/agents/keyboard-ui.md, "The grid is UIKit").
 struct HistoryList: UIViewRepresentable {
     let entries: [HistoryEntry]
     /// A row was tapped: its text, to type again.

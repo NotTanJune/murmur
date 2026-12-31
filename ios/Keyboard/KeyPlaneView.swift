@@ -23,7 +23,7 @@ struct KeyPlaneState: Equatable {
 ///
 /// Keys are `CALayer`s, not SwiftUI buttons: two thumbs typing quickly send overlapping touches,
 /// and a SwiftUI `Button` arbitrates them one at a time. The project replaced SwiftUI with UIKit
-/// for the emoji grid and the history list for the same reason (AGENTS.md). This view only
+/// for the emoji grid and the history list for the same reason (docs/agents/keyboard-ui.md). This view only
 /// draws and forwards: each finger event goes to `onTouch` as a `TouchEvent`, the controller
 /// feeds it to `TypingEngine`, and the effects come back as calls on this view (`state`,
 /// `showPopup`, `hidePopup`, `setTrackpad`).
